@@ -472,6 +472,49 @@ class OuraRingAPI:
         # Not getting this data from testing user. Currently not implemented
         return self.query("v2/usercollection/vO2_max", params)
 
+    def getWorkout(self, start_date, end_date):
+        params = {
+            "start_date": start_date,
+            "end_date": end_date
+        }
+        result = self.query("v2/usercollection/workout", params)
+
+        Recordings = []
+        for item in result["data"]:
+            start_dt = datetime.datetime.fromisoformat(item["start_datetime"])
+            end_dt = datetime.datetime.fromisoformat(item["end_datetime"])
+
+            Metadata = {
+                "Timezone": start_dt.tzname(),
+                "DayLabel": item["day"],
+                "DailySummaryTimestamp": start_dt.timestamp(),
+                "Score": -1,
+                "ScoreContributors": {},
+            }
+
+            Descriptor = {
+                "WorkoutId": item["id"],
+                "Activity": item["activity"],
+                "Calories": item["calories"] if item["calories"] else 0,
+                "Distance": item["distance"] if item["distance"] else 0,
+                "Intensity": item.get("intensity", "unknown"),
+                "Label": item.get("label", ""),
+                "Source": item.get("source", "unknown"),
+            }
+
+            Recording = dict()
+            Recording["SamplingRate"] = -1
+            Recording["ChannelNames"] = []
+            Recording["Data"] = np.zeros(0)
+            Recording["Missing"] = np.zeros(0)
+            Recording["StartTime"] = start_dt.timestamp()
+            Recording["Duration"] = end_dt.timestamp() - start_dt.timestamp()
+            Recording["Descriptor"] = Descriptor
+            Recording["Metadata"] = Metadata
+            Recordings.append(Recording)
+
+        return Recordings
+
 def loadOuraRingData(Participant):
     Data = {}
     source = models.SourceFile.find(owner=Participant, type="OuraRingAPISource")
@@ -514,6 +557,7 @@ def refreshOuraRingData(device):
         Data["DailyStress"] = []
         Data["HeartRate"] = []
         Data["Sleep"] = []
+        Data["Workout"] = []
 
         for date in device.date_periods:
             Data["DailyActivity"].extend(requester.getDailyActivity(OuraRingDate(date[0]), OuraRingDate(date[1])))
@@ -523,6 +567,7 @@ def refreshOuraRingData(device):
             Data["DailyStress"].extend(requester.getDailyStress(OuraRingDate(date[0]), OuraRingDate(date[1])))
             Data["HeartRate"].extend(requester.getHeartRate(OuraRingDate(date[0]), OuraRingDate(date[1])))
             Data["Sleep"].extend(requester.getSleep(OuraRingDate(date[0]), OuraRingDate(date[1])))
+            Data["Workout"].extend(requester.getWorkout(OuraRingDate(date[0]), OuraRingDate(date[1])))
     except Exception as e:
         print(e)
         if requester.refresh_token != device.auth["refresh_token"]:
