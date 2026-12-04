@@ -84,6 +84,8 @@ class DataUploadHandler(RestViews.APIView):
         lock = FileLock(DATABASE_PATH + "SourceFileDuplicateCheck.lock")
         with lock.acquire(timeout=60):
             if models.SourceFile.objects.exclude(pk=source_file.pk).filter(metadata__contains={"Institute": institute.pk, "UniqueHashed": metadata["UniqueHashed"]}).exists():
+                data = models.SourceFile.objects.exclude(pk=source_file.pk).filter(metadata__contains={"Institute": institute.pk, "UniqueHashed": metadata["UniqueHashed"]}).first()
+                print(data.delete())
                 print("Duplicate File Found")
                 source_file.delete()
                 return Response(status=301)
@@ -306,6 +308,26 @@ class DataUploadHandler(RestViews.APIView):
                 source_file.delete()
                 return Response(status=400, data={"message": str(e)})
 
+        elif request.data["DataType"] == "BRAVOStructure":
+            person = models.Participant.find(uid=request.data["ParticipantId"])
+            if not person:
+                return Response(status=400, data={"message": "Participant not found."})
+            
+            if not person.institute.uid == institute.uid:
+                return Response(status=403)
+            source_file.owner = person
+            source_file.save()
+
+            print(person.name)
+            
+            try:
+                DataCurator.BRAVOStructureDecoder(source_file, person)
+            except Exception as e:
+                print(request.data["File"].name)
+                print(traceback.format_exc())
+                source_file.delete()
+                return Response(status=400, data={"message": str(e)})
+
         elif request.data["DataType"] == "HPFCSV":
             person = models.Participant.find(uid=request.data["ParticipantId"])
             if not person:
@@ -364,6 +386,10 @@ class DataUploadHandler(RestViews.APIView):
                 print(traceback.format_exc())
                 source_file.delete()
                 return Response(status=400, data={"message": str(e)})
+
+        else:
+            source_file.delete()
+            return Response(status=400, data={"message": "Data Type not supported."})
 
         get_or_none(os.remove)(lockFile)
         return Response(status=200)
