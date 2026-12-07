@@ -495,16 +495,19 @@ def MATFileDecoder(source_file, person, startTime=None):
 def BRAVOStructureDecoder(source_file, person, startTime=None):
     rawBytes = loadCacheFile(source_file)
     BDATFile = decodebdatv2(rawBytes)
+    del rawBytes
 
     if BDATFile["DataType"] == "CustomizedStreamingData":
         Channel = {"ChannelNames": []}
         Channel["Descriptor"] = BDATFile["Metadata"]
         Channel["SamplingRate"] = BDATFile["SamplingRate"]
         Channel["ChannelNames"] = BDATFile["ChannelNames"]
-        Channel["Data"] = np.array(BDATFile["Data"]).T
-        Channel["Time"] = np.arange(BDATFile["Data"].shape[1]) / Channel["SamplingRate"]
+        # Transposed view of the decoded (channels x samples) array; no copy
+        Channel["Data"] = BDATFile["Data"].T
+        del BDATFile["Data"]
+        Channel["Time"] = np.arange(Channel["Data"].shape[0]) / Channel["SamplingRate"]
         Channel["StartTime"] = Channel["Descriptor"]["StartTime"]
-        Channel["Missing"] = np.zeros(Channel["Data"].shape)
+        Channel["Missing"] = np.zeros(Channel["Data"].shape, dtype=np.int8)
         Channel["Duration"] = Channel["Time"][-1]
         
         if "RecordingName" in Channel["Descriptor"].keys():

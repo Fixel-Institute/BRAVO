@@ -1,3 +1,4 @@
+import io
 import struct
 import numpy as np
 import pandas as pd
@@ -102,65 +103,58 @@ def decodebdata(rawBytes):
     return Recordings
 
 def decodebdatv2(rawBytes):
-    dctx = zstd.ZstdDecompressor()
-    decompressed_bytes = dctx.decompress(rawBytes)
+    # Stream-decompress straight into the output array so the full decompressed
+    # payload never has to coexist in memory with the channel matrix.
+    def read_exact(reader, n):
+        buf = bytearray(n)
+        view = memoryview(buf)
+        got = 0
+        while got < n:
+            r = reader.readinto(view[got:])
+            if not r:
+                raise ValueError("Unexpected end of BRAVO Structure data")
+            got += r
+        return buf
 
-    if not decompressed_bytes.startswith(b"BRAVOStructure"):
-        raise ValueError("Invalid BRAVO Structure data format")
+    def read_into(reader, array):
+        view = memoryview(array).cast("B")
+        got = 0
+        while got < len(view):
+            r = reader.readinto(view[got:])
+            if not r:
+                raise ValueError("Unexpected end of BRAVO Structure data")
+            got += r
 
-    offset = 14  # len("BRAVOStructure")
-    
-    # Read DataType
-    dtype_len = struct.unpack_from("<i", decompressed_bytes, offset)[0]
-    offset += 4
-    DataType = decompressed_bytes[offset:offset + dtype_len].decode("utf-8")
-    offset += dtype_len
-    
-    # Read SamplingRate
-    SamplingRate = struct.unpack_from("<d", decompressed_bytes, offset)[0]
-    offset += 8
-    
-    # Read ChannelNames length
-    num_channels = struct.unpack_from("<i", decompressed_bytes, offset)[0]
-    offset += 4
-    
-    # Read length of each ChannelName
-    channel_name_lengths = struct.unpack_from(f"<{num_channels}i", decompressed_bytes, offset)
-    offset += num_channels * 4
-    
-    # Read channel names
-    ChannelNames = []
-    for length in channel_name_lengths:
-        ChannelName = decompressed_bytes[offset:offset + length].decode("utf-8")
-        ChannelNames.append(ChannelName)
-        offset += length
-    
-    # Read channel data
-    ChannelData = np.zeros((len(ChannelNames), 0))  # Initialize empty array for channel data
-    for i, channel_name in enumerate(ChannelNames):
-        # Read data size (number of samples)
-        data_size = struct.unpack_from("<i", decompressed_bytes, offset)[0]
-        offset += 4
+    with zstd.ZstdDecompressor().stream_reader(io.BytesIO(rawBytes)) as reader:
+        if bytes(read_exact(reader, 14)) != b"BRAVOStructure":
+            raise ValueError("Invalid BRAVO Structure data format")
 
-        if ChannelData.shape[1] < data_size:
-            # Resize ChannelData to accommodate the new data size
-            ChannelData = np.zeros((len(ChannelNames), data_size))
-            
-        # Read data as float64 array
-        data_bytes = decompressed_bytes[offset:offset + data_size * 8]
-        ChannelData[i, :data_size] = np.frombuffer(data_bytes, dtype=np.float64)
-        offset += data_size * 8
-    
-    # Read metadata
-    metadata_len = struct.unpack_from("<i", decompressed_bytes, offset)[0]
-    offset += 4
-    metadata = json.loads(decompressed_bytes[offset:offset + metadata_len].decode("utf-8"))
-    offset += metadata_len
-    
-    # Verify we've consumed all bytes
-    if offset != len(decompressed_bytes):
-        print(f"Warning: Not all bytes consumed. Expected {len(decompressed_bytes)}, consumed {offset}")
-    
+        dtype_len = struct.unpack("<i", read_exact(reader, 4))[0]
+        DataType = bytes(read_exact(reader, dtype_len)).decode("utf-8")
+        SamplingRate = struct.unpack("<d", read_exact(reader, 8))[0]
+
+        num_channels = struct.unpack("<i", read_exact(reader, 4))[0]
+        channel_name_lengths = struct.unpack(f"<{num_channels}i", read_exact(reader, num_channels * 4))
+        ChannelNames = [bytes(read_exact(reader, length)).decode("utf-8") for length in channel_name_lengths]
+
+        ChannelData = np.zeros((num_channels, 0))
+        for i in range(num_channels):
+            data_size = struct.unpack("<i", read_exact(reader, 4))[0]
+
+            if ChannelData.shape[1] < data_size:
+                # Channels of different lengths are zero-padded to the longest one
+                Grown = np.zeros((num_channels, data_size))
+                Grown[:i, :ChannelData.shape[1]] = ChannelData[:i]
+                ChannelData = Grown
+
+            read_into(reader, ChannelData[i, :data_size])
+
+        metadata_len = struct.unpack("<i", read_exact(reader, 4))[0]
+        metadata = json.loads(bytes(read_exact(reader, metadata_len)).decode("utf-8"))
+
+        if reader.read(1):
+            print("Warning: Not all bytes consumed in BRAVO Structure data")
+
     return {
         "DataType": DataType,
         "SamplingRate": SamplingRate,
