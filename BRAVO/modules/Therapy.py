@@ -19,6 +19,7 @@ Therapy Query Module
 """
 
 import os
+import re
 from datetime import datetime
 import copy
 import numpy as np
@@ -33,12 +34,17 @@ from openai import OpenAI
 import json
 
 if "GEMINI_API_KEY" in os.environ.keys() and os.environ.get("GEMINI_API_KEY") != "":
-    openai_client = OpenAI(
+    ai_client = OpenAI(
         api_key=os.environ.get("GEMINI_API_KEY"),
-        base_url="https://generativelanguage.googleapis.com/v1beta/openai/"
+        base_url="https://api.navigator.ai.ufl.edu"
     )
+    ai_model = "gemma-4-31b-it"
 else:
-    openai_client = None
+    ai_client = OpenAI(
+        api_key="local",
+        base_url="http://localhost:8000/v1"
+    )
+    ai_model = "openai/gpt-oss-20b"
 
 DATABASE_PATH = os.environ.get('DATASERVER_PATH')
 HASH_KEY = os.environ.get('DATASERVER_HASHKEY')
@@ -67,7 +73,7 @@ def queryTherapyHistory(Participant):
         if not DBSDevices[i].serial_number in DBSDeviceDict.keys():
             DBSDeviceDict[DBSDevices[i].serial_number] = []
         DBSDeviceDict[DBSDevices[i].serial_number].append(DBSDevices[i])
-
+        
     for key in DBSDeviceDict.keys():
         LeadCount = 0
         for i in range(len(DBSDeviceDict[key])):
@@ -75,7 +81,10 @@ def queryTherapyHistory(Participant):
             if len(DeviceInfoTemp["Electrodes"]) > LeadCount:
                 LeadCount = len(DeviceInfoTemp["Electrodes"])
                 DeviceInfo = {**DeviceInfoTemp}
-        
+
+        if LeadCount == 0:
+            DeviceInfo = {**DBSDeviceDict[key][0].get_info()}
+
         TherapyDevices.append(DeviceInfo)
 
         TherapyHistory = {
@@ -206,6 +215,39 @@ def queryTherapyGroups(Participant):
                                 TherapyGroups.append(TherapyGroupSubset[0])
     return TherapyGroups
 
+def parse_llm_response_to_json(llm_response: str) -> dict:
+    """
+    Parses an LLM response string containing a JSON block into a Python dict.
+    Handles common LLM formatting patterns like markdown code fences and escaped newlines.
+    
+    Args:
+        llm_response: Raw string output from an LLM.
+    
+    Returns:
+        Parsed Python dictionary.
+    
+    Raises:
+        ValueError: If no valid JSON can be extracted.
+    """
+    # Step 1: Unescape newlines and tabs if the response is a Python-escaped string
+    text = llm_response.replace("\\n", "\n").replace("\\t", "\t")
+
+    # Step 2: Strip markdown code fences (```json ... ``` or ``` ... ```)
+    fenced = re.search(r"```(?:json)?\s*([\s\S]*?)```", text)
+    if fenced:
+        text = fenced.group(1).strip()
+    else:
+        # Step 3: Fallback — extract the first {...} JSON object
+        braces = re.search(r"\{[\s\S]*\}", text)
+        if braces:
+            text = braces.group(0).strip()
+
+    # Step 4: Parse
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"Failed to parse JSON from LLM response: {e}")
+
 def createAgenticAIOverview(PreGroup, PostGroup):
     with open(os.path.join(os.path.dirname(__file__), "AgenticAI", "TherapyGroupComparison.md"), "r") as f:
         SYSTEM_PROMPT = f.read()
@@ -231,18 +273,18 @@ def createAgenticAIOverview(PreGroup, PostGroup):
         type="TherapyGroupComparison",
         message=AI_input_token,
         metadata={
-            "model": "gemini-3.5-flash"
+            "model": ai_model
         }
     )
 
-    if not cache and openai_client:
-        print("Regenerating Therapy Comparison Summary with Gemini API")
-        response = openai_client.chat.completions.create(
-            model="gemini-3.5-flash",
-            messages=AI_input_token,
-            temperature=0.1
-        )
+    if not cache and ai_client:
+        print(f"Regenerating Therapy Comparison Summary with {ai_model}...")
         try:
+            response = ai_client.chat.completions.create(
+                model=ai_model,
+                messages=AI_input_token,
+                temperature=0.1
+            )
             summary = response.choices[0].message.content
             models.LLMCache.add_LLMCache(
                 name="",
@@ -250,7 +292,7 @@ def createAgenticAIOverview(PreGroup, PostGroup):
                 message=AI_input_token,
                 response=summary,
                 metadata={
-                    "model": "gemini-3.5-flash"
+                    "model": ai_model
                 }
             )
         except Exception as e:
@@ -259,7 +301,113 @@ def createAgenticAIOverview(PreGroup, PostGroup):
         return summary
     
     else:
-        return cache.response if cache else "Error: No cache found and Gemini API is not available."
+        return cache.response if cache else "Error: No cache found and LLM API is not available."
+
+def TherapyChangeGroupsToDataFrame(TherapyChangeGroups, StartTherapy):
+    data = []
+    for group in TherapyChangeGroups:
+        group_data = {"Date": f"{(group['Date'] - StartTherapy) / 3600 / 24:.2f} Days after Therapy Start"}
+        group_data["DateSeconds"] = group["Date"]
+        group_data["Targets"] = [electrode["CustomName"] for electrode in group["Therapy"]["Device"]["Electrodes"]]
+        group_data["TherapyList"] = []
+        unique_therapy = []
+        for i in range(len(group["Therapy"]["Electrodes"])):
+            electrode = group["Therapy"]["Electrodes"][i]
+            therapy = group["Therapy"]["Stimulation"][i]
+            adaptive = group["Therapy"]["Adaptive"][i]
+            therapyList = [item for item in therapy if item["Electrode"]["Target"] == electrode["Target"]]
+            adaptiveList = [adaptive[j] for j in range(len(adaptive)) if therapy[j]["Electrode"]["Target"] == electrode["Target"]]
+            therapyDetails = None
+            if len(therapyList) == 1:
+                hemisphere = therapyList[0]
+                therapyDetails = {
+                    "TherapyType": hemisphere["StimulationType"],
+                    "Target": hemisphere["Electrode"]["CustomName"],
+                    "Contact": "+".join(hemisphere["Contact"]),
+                    "ReturnContact": "+".join(hemisphere["ReturnContact"]),
+                    "Amplitude": hemisphere["Amplitude"],
+                    "FractionalAmplitudes": hemisphere["FractionalAmplitudes"],
+                    "PulseWidth": hemisphere["Pulsewidth"],
+                    "Frequency": hemisphere["Frequency"],
+                    "Cycling": hemisphere["Cycling"],
+                    "CyclingPeriod": hemisphere["CyclingPeriod"],
+                    "SensingFrequency": -1,
+                    "SenseTarget": "Unknown"
+                }
+
+                if not adaptiveList[0]["RecordingConfiguration"]["Type"] == "Unknown":
+                    therapyDetails["SensingFrequency"] = adaptiveList[0]["RecordingConfiguration"]["Config"]["SensingSetup"]["FrequencyInHertz"]
+                    therapyDetails["SenseTarget"] = "Self"
+                if "Bypass" in adaptiveList[0]["StimulationConfiguration"]["Config"].keys():
+                    therapyDetails["SenseTarget"] = "Bypass"
+
+
+            elif len(therapyList) == 2:
+                therapyDetails = {
+                    "TherapyType": therapyList[0]["StimulationType"],
+                    "Target": therapyList[0]["Electrode"]["CustomName"],
+                    "Contact": ["+".join(therapyList[j]["Contact"]) for j in range(len(therapyList))],
+                    "ReturnContact": ["+".join(therapyList[j]["ReturnContact"]) for j in range(len(therapyList))],
+                    "Amplitude": [therapyList[j]["Amplitude"] for j in range(len(therapyList))],
+                    "FractionalAmplitudes": [therapyList[j]["FractionalAmplitudes"] for j in range(len(therapyList))],
+                    "PulseWidth": [therapyList[j]["Pulsewidth"] for j in range(len(therapyList))],
+                    "Frequency": [therapyList[j]["Frequency"] for j in range(len(therapyList))],
+                    "Cycling": [therapyList[j]["Cycling"] for j in range(len(therapyList))],
+                    "CyclingPeriod": [therapyList[j]["CyclingPeriod"] for j in range(len(therapyList))],
+                }
+            group_data["TherapyList"].append(therapyDetails)
+        data.append(group_data)
+    return data
+
+def createAgenticAI_TherapyTimelineSummary(therapyTimelineString):
+    with open(os.path.join(os.path.dirname(__file__), "AgenticAI", "TherapyTimelineSummary.md"), "r") as f:
+        SYSTEM_PROMPT = f.read()
+
+    AI_input_token = [
+        {
+            "role": "system",
+            "content": SYSTEM_PROMPT,
+        },
+        {
+            "role": "user",
+            "content": therapyTimelineString
+        }
+    ]
+
+    cache = models.LLMCache.get_LLMCache(
+        name="",
+        type="TherapyTimelineSummary",
+        message=AI_input_token,
+        metadata={
+            "model": ai_model
+        }
+    )
+
+    if not cache and ai_client:
+        print(f"Regenerating Therapy Timeline Summary with {ai_model}...")
+        try:
+            chat = ai_client.chat.completions.create(
+                model=ai_model,
+                messages=AI_input_token
+            )
+            response = chat.choices[0].message.content
+            models.LLMCache.add_LLMCache(
+                name="",
+                type="TherapyTimelineSummary",
+                message=AI_input_token,
+                response=response,
+                metadata={
+                    "model": ai_model
+                }
+            )
+        except Exception as e:
+            print(f"Error occurred while processing the response: {e}")
+            response = "Error occurred while processing the response."
+        return response
+    
+    else:
+        return cache.response if cache else "Error: No cache found and LLM API is not available."
+
 
 def createTherapyTimeline(TherapyHistory):
     AllSessionDates = []
@@ -276,7 +424,11 @@ def createTherapyTimeline(TherapyHistory):
     AllTherapyGroups = np.unique(AllTherapyGroups)
     AllTherapyGroups.sort()
 
+    if len(AllSessionDates) == 0:
+        return []
+    
     SessionDates = [AllSessionDates[0]]
+
     for i in range(1, len(AllSessionDates)):
         if AllSessionDates[i] - SessionDates[-1] > 3600*12:
             SessionDates.append(AllSessionDates[i])

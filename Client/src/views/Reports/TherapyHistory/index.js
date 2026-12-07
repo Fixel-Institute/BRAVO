@@ -52,6 +52,7 @@ import TherapyModificationHistory from "./TherapyModificationHistory";
 
 import DatabaseLayout from "layouts/DatabaseLayout";
 import TherapyHistoryFigure from "./TherapyHistoryFigure";
+import TherapyTimelineSummary from "./TherapyTimelineSummary";
 import ImpedanceHeatmap from "./ImpedanceHeatmap";
 import ImpedanceHistory from "./ImpedanceHistory";
 
@@ -83,6 +84,7 @@ function TherapyHistory() {
   const [therapyTypes, setTherapyTypes] = React.useState([]);
   const [activeTab, setActiveTab] = React.useState(null);
   const [activeDevice, setActiveDevice] = React.useState(null);
+  const [therapyFigureView, setTherapyFigureView] = React.useState("summary");
 
   const { participant_uid } = useParams();
 
@@ -114,6 +116,7 @@ function TherapyHistory() {
           RequestType: "Metadata"
         });
         setTherapyMetadata(metadataResponse.data);
+
         const groupResponse = await SessionController.query("/api/v2/queryTherapyHistory", {
           ParticipantId: participant_uid,
           RequestType: "TherapyGroup"
@@ -310,6 +313,30 @@ function TherapyHistory() {
     }
   }
 
+  const handleTherapyTimeClick = (time, group) => {
+    let configs = {
+      Pre: {},
+      Post: {}
+    };
+    for (let i in therapyHistory.TherapyTimeline) {
+      if (therapyHistory.TherapyTimeline[i].Date < time) {
+        for (let j in therapyHistory.TherapyTimeline[i].DefinedTherapies) {
+          if (therapyHistory.TherapyTimeline[i].DefinedTherapies[j].GroupId == group) {
+            configs.Post = therapyHistory.TherapyTimeline[i].DefinedTherapies[j];
+          }
+        }
+      } else if (!configs.Pre.Date) {
+        for (let j in therapyHistory.TherapyTimeline[i].DefinedTherapies) {
+          if (therapyHistory.TherapyTimeline[i].DefinedTherapies[j].GroupId == group) {
+            configs.Pre = therapyHistory.TherapyTimeline[i].DefinedTherapies[j];
+          }
+        }
+      }
+    }
+
+    setCurrentTherapy({configs: configs, show: true});
+  }
+
   return (
     <DatabaseLayout>
       {alert}
@@ -319,31 +346,43 @@ function TherapyHistory() {
           <Grid item xs={12}>
             <Card>
               <MDBox p={2}>
-                <TherapyHistoryFigure dataToRender={therapyHistory} 
-                  onTimeClick={(time, group) => {
-                    let configs = {
-                      Pre: {},
-                      Post: {}
-                    };
-                    for (let i in therapyHistory.TherapyTimeline) {
-                      if (therapyHistory.TherapyTimeline[i].Date < time) {
-                        for (let j in therapyHistory.TherapyTimeline[i].DefinedTherapies) {
-                          if (therapyHistory.TherapyTimeline[i].DefinedTherapies[j].GroupId == group) {
-                            configs.Post = therapyHistory.TherapyTimeline[i].DefinedTherapies[j];
-                          }
-                        }
-                      } else if (!configs.Pre.Date) {
-                        for (let j in therapyHistory.TherapyTimeline[i].DefinedTherapies) {
-                          if (therapyHistory.TherapyTimeline[i].DefinedTherapies[j].GroupId == group) {
-                            configs.Pre = therapyHistory.TherapyTimeline[i].DefinedTherapies[j];
-                          }
-                        }
-                      }
-                    }
-                    
-                    setCurrentTherapy({configs: configs, show: true});
-                  }}
-                  height={400} figureTitle={"TherapyHistoryLog"}/>
+                <MDBox display={"flex"} justifyContent={"flex-end"} mb={2}>
+                  <ToggleButtonGroup
+                    value={therapyFigureView}
+                    exclusive
+                    onChange={(event, view) => {
+                      if (view) setTherapyFigureView(view);
+                    }}
+                    size={"small"}
+                    color={"info"}
+                  >
+                    <ToggleButton value={"history"}>
+                      <MDTypography variant={"p"} fontSize={15} fontFamily={"lato"}>
+                        {"Therapy History"}
+                      </MDTypography>
+                    </ToggleButton>
+                    <ToggleButton value={"summary"}>
+                      <MDTypography variant={"p"} fontSize={15} fontFamily={"lato"}>
+                        {"Therapy Timeline Summary"}
+                      </MDTypography>
+                    </ToggleButton>
+                  </ToggleButtonGroup>
+                </MDBox>
+
+                {therapyFigureView === "history" ? (
+                  <TherapyHistoryFigure
+                    dataToRender={therapyHistory}
+                    onTimeClick={handleTherapyTimeClick}
+                    height={400}
+                    figureTitle={"TherapyHistoryLog"}
+                  />
+                ) : (
+                  <TherapyTimelineSummary
+                    onTimeClick={handleTherapyTimeClick}
+                    height={400}
+                    figureTitle={"TherapyTimelineSummary"}
+                  />
+                )}
               </MDBox>
             </Card>
           </Grid>

@@ -73,5 +73,21 @@ class QueryTherapyHistory(RestViews.APIView):
                 PostGroup = request.data["Post"]
                 TherapyComparison = Therapy.createAgenticAIOverview(PreGroup, PostGroup)
                 return Response(status=200, data=TherapyComparison)
+            case "TherapyTimelineSummary":
+                TherapyHistory = Therapy.queryTherapyHistory(Participant)
+                StartTherapy = TherapyHistory["TherapyTimeline"][0]["Date"]
+                TherapyModifications = TherapyHistory["TherapyModification"]
+                TherapyChangeGroups = []
+                for n in range(len(TherapyModifications)):
+                    for i in range(len(TherapyHistory["TherapyModification"][n]["History"])-1):
+                        if TherapyHistory["TherapyModification"][n]["History"][i]["Type"] == "TherapyChangeGroup" and TherapyHistory["TherapyModification"][n]["History"][i]["Therapy"] is not None:
+                            TherapyDuration = TherapyHistory["TherapyModification"][n]["History"][i+1]["Date"] - TherapyHistory["TherapyModification"][n]["History"][i]["Date"]
+                            #if TherapyDuration > 3600 * 18: # Filter to have settings being used for more than 18 hours
+                            TherapyChangeGroups.append(TherapyHistory["TherapyModification"][n]["History"][i])
+                TherapyGroup = Therapy.TherapyChangeGroupsToDataFrame(TherapyChangeGroups, StartTherapy)
+                #TherapyHistoryMessage = json.dumps(TherapyGroup)
+                #AISummary = Therapy.createAgenticAI_TherapyTimelineSummary(TherapyHistoryMessage)
+                AISummary = ""
+                return Response(status=200, data={"TherapyTimelineSummary": TherapyGroup, "AISummary": AISummary})
 
         return Response(status=400, data={"message": "Malformed Input"})
