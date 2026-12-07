@@ -393,18 +393,7 @@ import { dictionary, dictionaryLookup } from "assets/translation.js";
                 </Card>
               </Grid>
               {data ? (
-                <Grid item xs={12}>
-                  <Card sx={{width: "100%"}}>
-                    <Grid container>
-                      <Grid item xs={12}>
-                        
-                      </Grid>
-                    </Grid>
-                  </Card>
-                </Grid>
-              ) : null}
-              {data ? (
-                <Grid item xs={12} lg={6}>
+                <Grid item xs={12} lg={12}>
                   <Card sx={{width: "100%"}}>
                     <Grid container>
                       <Grid item xs={12}>
@@ -431,24 +420,6 @@ import { dictionary, dictionaryLookup } from "assets/translation.js";
                             )}
                             disableClearable
                           />
-                        </MDBox>
-                      </Grid>
-                      <Grid item xs={12}>
-                        <MDBox px={2} lineHeight={1}>
-                        <Stack direction="row" spacing={1} alignItems="center">
-                          <Switch value={circadianState.eventCount} onClick={() => setCircadianState({...circadianState, eventCount: !circadianState.eventCount})} />
-                          <MDTypography variant={"subtitle"} fontSize={15}>
-                            {"Show Event Histogram on Circadian Rhythm"}
-                          </MDTypography>
-                        </Stack>
-                        </MDBox>
-                        <MDBox px={2} lineHeight={1}>
-                        <Stack direction="row" spacing={1} alignItems="center">
-                          <Switch value={circadianState.histogram} onClick={() => setCircadianState({...circadianState, histogram: !circadianState.histogram})} />
-                          <MDTypography variant={"subtitle"} fontSize={15}>
-                            {"Show Power Distribution"}
-                          </MDTypography>
-                        </Stack>
                         </MDBox>
                       </Grid>
                       <Grid item xs={12}>

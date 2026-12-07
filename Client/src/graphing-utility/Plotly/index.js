@@ -25,7 +25,12 @@ const defaultLineOptions = {
 const defaultScatterOptions = {
   type: "scattergl",
   mode: "markers",
-  marker: {color: "rgb(0,0,0)", size: 5},
+  marker: {
+    color: "rgb(0,0,0)",
+    size: 3,
+    opacity: 1,
+    line: {width: 0}
+  },
   showlegend: false,
   hovertemplate: "<extra></extra>",
 }
@@ -436,6 +441,7 @@ class PlotlyRenderManager {
    * @param {number[]} x - x-data array
    * @param {number[]} y - y-data array
    * @param {Object} [options] - Scatter Graph Configuration Options (https://plotly.com/javascript/reference/scatter/)
+   * @param {number} [options.alpha] - fractional marker opacity value from 0 to 1.
    * @param {string} [ax] - Subplot to add scatter plot to. Default to last access axes.
    * 
    * @return {Object} The line plot object created.
@@ -452,6 +458,10 @@ class PlotlyRenderManager {
         trace.marker.color = options[key];
       } else if (key == "size") {
         trace.marker.size = options[key];
+      } else if (key == "alpha") {
+        trace.marker.opacity = options[key];
+      } else if (key == "marker") {
+        trace.marker = {...trace.marker, ...options[key]};
       } else {
         trace[key] = options[key];
       }
@@ -627,6 +637,13 @@ class PlotlyRenderManager {
    * @return {Object} The shaded error plot object created.
    */
   surf(x, y, z, options={}, ax=null) {
+     if (!Array.isArray(x) || x.length === 0
+       || !Array.isArray(y) || y.length === 0
+       || !Array.isArray(z) || z.length !== y.length
+       || !z.every((row) => Array.isArray(row) && row.length === x.length)) {
+       throw new TypeError("Heatmap x, y, and z dimensions must form a non-empty rectangular matrix.");
+     }
+
     var trace = JSON.parse(JSON.stringify(defaultHeatmapOptions));
     trace.x = x;
     trace.y = y;
@@ -1296,8 +1313,9 @@ class PlotlyRenderManager {
   
   /**
    * Call to update figure or initial render
+   * @param {Object} [configOverrides] - Plotly configuration overrides.
    */
-  render() {
+  render(configOverrides={}) {
     const config = {
       responsive: true, locale: this.locale,
       toImageButtonOptions: {
@@ -1352,6 +1370,7 @@ class PlotlyRenderManager {
           }
         },
       ],
+      ...configOverrides,
     }
 
     const ref = document.getElementById(this.divName);

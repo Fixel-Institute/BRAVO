@@ -235,6 +235,7 @@ function TimeFrequencyAnalysis({dataToRender, activeChannels, handleAddEvent, ha
             const range = 0;
             setColorAxis({...coloraxis, limit: [meanPower[0]+range, meanPower[1]+range], limit_temp: [meanPower[0]+range, meanPower[1]+range]});
           }
+          
           const caxis = fig.createColorAxis({
             colorscale: "Jet",
             colorbar: {y: (subAx.ydomain[0]+subAx.ydomain[1])/2, len: subAx.ydomain[1]-subAx.ydomain[0]},

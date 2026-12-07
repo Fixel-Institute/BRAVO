@@ -264,17 +264,6 @@ function NeuralActivitySnapshot() {
                   </Grid>
                   <Grid item xs={12}>
                     <MDBox position="relative">
-                      <MDBox sx={{position: "absolute", top: 54, right: 8, zIndex: 2, pointerEvents: "auto"}}>
-                        <ToggleButton
-                          value={"monopolar"}
-                          selected={monopolarEstimate}
-                          onChange={() => setMonopolarEstimate((p) => !p)}
-                          size="small"
-                          sx={{fontSize: 12}}
-                        >
-                          {"Monopolar Estimate (Fleeting et. al. 2026)"}
-                        </ToggleButton>
-                      </MDBox>
                       <SnapshotPSDs dataToRender={snapshot} figureTitle={"Neural Activity Montages"} monopolarEstimate={monopolarEstimate} />
                     </MDBox>
                   </Grid>
