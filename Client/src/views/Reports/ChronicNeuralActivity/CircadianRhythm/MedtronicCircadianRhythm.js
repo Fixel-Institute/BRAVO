@@ -55,11 +55,41 @@ function MedtronicCircadianRhythm({dataToRender, annotations, timelineRange, cir
   const { language } = controller;
 
   const [fig, setFig] = useState(null);
+  const [currentWidth, setCurrentWidth] = useState(0);
   const [renderData, setRenderData] = useState(null);
   const [cacheData, setCacheData] = useState({});
   const [cyclicity, setCyclicity] = useState(null);
   const [activeDevice, setActiveDevice] = useState("");
   const [timerange, setTimerange] = useState({device: "", start: null, end: null});
+
+  const getStimulationParameters = (therapyNote) => {
+    if (!therapyNote) return "Unknown";
+    if (!therapyNote.Stimulation) return "Unknown";
+
+    if (therapyNote.Stimulation.length > 1) return "Interleaving";
+
+    let ContactString = therapyNote.Stimulation[0].Contact.sort((a, b) => a.localeCompare(b)).join("+").replace("E01-A+E01-B+E01-C", "E01").replace("E02-A+E02-B+E02-C", "E02");
+    let FrequencyString = therapyNote.Stimulation[0].Frequency + " Hz";
+    let PulseWidthString = therapyNote.Stimulation[0].Pulsewidth + " μs";
+    return ContactString + " " + FrequencyString + " " + PulseWidthString;
+  };
+
+  const getSensingParameters = (therapyNote) => {
+    if (!therapyNote) return "Unknown";
+    if (!therapyNote.Adaptive) return "Unknown";
+
+    if (therapyNote.Adaptive.RecordingConfiguration) {
+      const Recordings = therapyNote.Adaptive.RecordingConfiguration.Config;
+      if (Recordings.SensingSetup) {
+        return Recordings.SensingSetup.FrequencyInHertz + " Hz";
+      }
+    }
+    return "Unknown";
+  };
+
+  const getTherapyName = (therapyNote) => {
+    return getStimulationParameters(therapyNote) + " Sense: " + getSensingParameters(therapyNote);
+  };
 
   useEffect(() => {
     const fig = new PlotlyRenderManager(figureTitle, language);
@@ -77,12 +107,12 @@ function MedtronicCircadianRhythm({dataToRender, annotations, timelineRange, cir
       fig.clearData();
     }
 
-    let ax = fig.subplots(1, 3, {sharex: false, sharey: false, colSpacing: 0.05});
+    let ax = fig.subplots(currentWidth === 1 ? 1 : 3, currentWidth === 0 ? 1 : 3, {sharex: false, sharey: false, colSpacing: 0.1, rowSpacing: 0.1});
     fig.setXlabel(`${dictionaryLookup(dictionary.FigureStandardText, "Time", language)} (${dictionaryLookup(dictionary.FigureStandardUnit, "Local", language)})`, {fontSize: 15}, ax[0]);
     fig.setYlabel(`${dictionaryLookup(dictionary.FigureStandardText, "Power", language)} (${dictionaryLookup(dictionary.FigureStandardUnit, "AU", language)})`, {fontSize: 15}, ax[0]);
     fig.setLayoutProps({
       bargap: 0.1,
-      hovermode: "xy",
+      hovermode: "x",
       dragmode: onSelection ? "select" : "zoom",
     });
 
@@ -117,7 +147,7 @@ function MedtronicCircadianRhythm({dataToRender, annotations, timelineRange, cir
       refreshRender();
     }
 
-  }, [fig]);
+  }, [fig, currentWidth]);
 
   useEffect(() => {
     if (!fig) return;
@@ -220,7 +250,7 @@ function MedtronicCircadianRhythm({dataToRender, annotations, timelineRange, cir
         if (dataToRender[i].Description[j].Bypass) continue;
         if (dataToRender[i].ChannelNames[j].endsWith(" LFP")) {
           const channelName = dataToRender[i].ChannelNames[j].replace(" LFP", "");
-          const therapyName = channelName + " (" + dataToRender[i].Description[j].Stimulation + " Sense: " + dataToRender[i].Description[j].SensingFrequency + ")";
+          const therapyName = channelName + " (" + getTherapyName(dataToRender[i].TherapyNote[j]) + ")";
           if (activeChannel == therapyName) {
             for (let k in dataToRender[i].ChannelNames) {
               if (dataToRender[i].ChannelNames[k] == dataToRender[i].ChannelNames[j].replace(" LFP", " Amplitude")) {
@@ -471,7 +501,7 @@ function MedtronicCircadianRhythm({dataToRender, annotations, timelineRange, cir
         ref.removeListener("plotly_selected", plotly_onSelect);
       }
     };
-  }, [fig, renderData, circadianState]);
+  }, [fig, renderData, currentWidth, circadianState]);
 
   useEffect(() => {
     const heatmap = renderData?.[8];
@@ -480,7 +510,6 @@ function MedtronicCircadianRhythm({dataToRender, annotations, timelineRange, cir
       return;
     }
 
-    // Drop the 145th column (24:00 duplicate of 00:00) to get 144 bins (6 per hour)
     const days = heatmap.z.map((row) => row.slice(0, 144));
     setCyclicity(analyzeDaytimeCyclicity(days));
   }, [renderData]);
@@ -488,6 +517,15 @@ function MedtronicCircadianRhythm({dataToRender, annotations, timelineRange, cir
   const onResize = useCallback(() => {
     if (!fig) return;
 
+    const ref = document.getElementById(figureTitle);
+    if (!ref) return;
+    const {width, height} = ref.getBoundingClientRect();
+    if (width < 1000 && currentWidth == 1) {
+      setCurrentWidth(0);
+    } else if (width >= 1000 && currentWidth == 0) {
+      setCurrentWidth(1);
+    }
+    
     fig.refresh();
   }, [fig]);
 
@@ -547,7 +585,7 @@ function MedtronicCircadianRhythm({dataToRender, annotations, timelineRange, cir
         </LocalizationProvider>
       </MDBox>
       ) : null}
-      <MDBox ref={ref} id={figureTitle} style={{marginTop: 5, marginBottom: 10, height: 600, width: "100%", display: ""}}/>
+      <MDBox ref={ref} id={figureTitle} style={{marginTop: 5, marginBottom: 10, height: currentWidth === 1 ? 600 : 1500, width: "100%", display: ""}}/>
       {cyclicity ? (
         <MDBox px={2} pb={1} display={"flex"} flexDirection={"column"}>
           <MDTypography variant={"h6"} fontWeight={"bold"}>
@@ -572,7 +610,7 @@ function MedtronicCircadianRhythm({dataToRender, annotations, timelineRange, cir
         </MDBox>
       ) : null}
     </MDBox>
-  ), [renderData, timerange, cyclicity]);
+  ), [renderData, currentWidth, timerange, cyclicity]);
 }
 
 export default MedtronicCircadianRhythm;

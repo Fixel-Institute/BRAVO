@@ -189,6 +189,31 @@ export default function MedtronicChronicTimeline({data, surveyResults, available
     return max;
   }
 
+  const getStimulationParameters = (therapyNote) => {
+    if (!therapyNote) return "Unknown";
+    if (!therapyNote.Stimulation) return "Unknown";
+
+    if (therapyNote.Stimulation.length > 1) return "Interleaving";
+
+    let ContactString = therapyNote.Stimulation[0].Contact.sort((a, b) => a.localeCompare(b)).join("+").replace("E01-A+E01-B+E01-C", "E01").replace("E02-A+E02-B+E02-C", "E02");
+    let FrequencyString = therapyNote.Stimulation[0].Frequency + " Hz";
+    let PulseWidthString = therapyNote.Stimulation[0].Pulsewidth + " μs";
+    return ContactString + " " + FrequencyString + " " + PulseWidthString;
+  };
+
+  const getSensingParameters = (therapyNote) => {
+    if (!therapyNote) return "Unknown";
+    if (!therapyNote.Adaptive) return "Unknown";
+
+    if (therapyNote.Adaptive.RecordingConfiguration) {
+      const Recordings = therapyNote.Adaptive.RecordingConfiguration.Config;
+      if (Recordings.SensingSetup) {
+        return Recordings.SensingSetup.FrequencyInHertz + " Hz";
+      }
+    }
+    return "Unknown";
+  };
+
   const getAdaptiveParameters = (therapyNote, channelName) => {
     if (!therapyNote) return { "Mode": "Unknown" };
     if (!therapyNote.Adaptive) return { "Mode": "Unknown" };
@@ -222,7 +247,10 @@ export default function MedtronicChronicTimeline({data, surveyResults, available
       let timeArray = data[i]["Time"].map((a) => new Date(a*1000));
       for (let j in data[i].ChannelNames) {
         const channelName = (data[i].ChannelNames[j].endsWith("Amplitude") ? data[i].ChannelNames[j].replace(" Amplitude", " Stimulation") : data[i].ChannelNames[j].replace(" LFP", ""));
+        const therapyNote = data[i].TherapyNote[j];
         if (!data[i].Description[j].Bypass || channelName.endsWith("Stimulation")) {
+          const StimulationString = getStimulationParameters(therapyNote);
+          const SensingString = getSensingParameters(therapyNote);
           const AdaptiveParameters = getAdaptiveParameters(data[i].TherapyNote[j], data[i]["ChannelNames"][j]);
           if (channelName.endsWith("Stimulation")) {
             if (AdaptiveParameters.StimulationLimits && showAdaptiveMode) {
@@ -234,7 +262,7 @@ export default function MedtronicChronicTimeline({data, surveyResults, available
                     id: channelName,
                     linewidth: 1,
                     color: "#FF0000",
-                    hovertemplate: "  %{x} <br>  " + data[i].Description[j].Stimulation + (channelName.endsWith("Stimulation") ? "" : ("<br>  Recording: " + data[i].RecordingString)) + "<br>  %{y:.2f}% [" + AdaptiveParameters.StimulationLimits[0].toFixed(1) + " - " + AdaptiveParameters.StimulationLimits[1].toFixed(1) + "] <extra></extra>"
+                    hovertemplate: "  %{x} <br>  " + StimulationString + (channelName.endsWith("Stimulation") ? "" : ("<br>  Recording: " + SensingString)) + "<br>  %{y:.2f}% [" + AdaptiveParameters.StimulationLimits[0].toFixed(1) + " - " + AdaptiveParameters.StimulationLimits[1].toFixed(1) + "] <extra></extra>"
                   }, 
                   axName: channelName
                 });
@@ -248,8 +276,8 @@ export default function MedtronicChronicTimeline({data, surveyResults, available
                 id: channelName,
                 linewidth: 1,
                 color: "#FF0000",
-                hovertemplate: showAdaptiveMode ? ("  %{x} <br>  " + data[i].Description[j].Stimulation + (channelName.endsWith("Stimulation") ? "" : ("<br>  Recording: " + data[i].RecordingString)) + "<br>  %{y:.2f}% <extra></extra>") :
-                ("  %{x} <br>  " + data[i].Description[j].Stimulation + (channelName.endsWith("Stimulation") ? "" : ("<br>  Recording: " + data[i].RecordingString)) + "<br>  %{y:.2f} " + data[i].ChannelUnits[j] + " <extra></extra>")
+                hovertemplate: showAdaptiveMode ? ("  %{x} <br>  " + StimulationString + (channelName.endsWith("Stimulation") ? "" : ("<br>  Recording: " + SensingString)) + "<br>  %{y:.2f}% <extra></extra>") :
+                ("  %{x} <br>  " + StimulationString + (channelName.endsWith("Stimulation") ? "" : ("<br>  Recording: " + SensingString)) + "<br>  %{y:.2f} " + data[i].ChannelUnits[j] + " <extra></extra>")
               }, 
               axName: channelName
             });
@@ -263,7 +291,7 @@ export default function MedtronicChronicTimeline({data, surveyResults, available
                 id: channelName,
                 linewidth: 1,
                 color: channelName.endsWith("Stimulation") ? "#FF0000" : "#000000" ,
-                hovertemplate: "  %{x} <br>  " + data[i].Description[j].Stimulation + (channelName.endsWith("Stimulation") ? "" : ("<br>  Recording: " + data[i].Description[j].SensingFrequency)) + "<br>  %{y:.2f}" + data[i].ChannelUnits[j] + " <extra></extra>"
+                hovertemplate: "  %{x} <br>  " + StimulationString + (channelName.endsWith("Stimulation") ? "" : ("<br>  Recording: " + SensingString)) + "<br>  %{y:.2f}" + data[i].ChannelUnits[j] + " <extra></extra>"
               }, 
               axName: channelName
             });

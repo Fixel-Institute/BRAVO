@@ -80,6 +80,35 @@ import { dictionary, dictionaryLookup } from "assets/translation.js";
 
   const [alert, setAlert] = useState(null);
 
+  const getStimulationParameters = (therapyNote) => {
+    if (!therapyNote) return "Unknown";
+    if (!therapyNote.Stimulation) return "Unknown";
+
+    if (therapyNote.Stimulation.length > 1) return "Interleaving";
+
+    let ContactString = therapyNote.Stimulation[0].Contact.sort((a, b) => a.localeCompare(b)).join("+").replace("E01-A+E01-B+E01-C", "E01").replace("E02-A+E02-B+E02-C", "E02");
+    let FrequencyString = therapyNote.Stimulation[0].Frequency + " Hz";
+    let PulseWidthString = therapyNote.Stimulation[0].Pulsewidth + " μs";
+    return ContactString + " " + FrequencyString + " " + PulseWidthString;
+  };
+
+  const getSensingParameters = (therapyNote) => {
+    if (!therapyNote) return "Unknown";
+    if (!therapyNote.Adaptive) return "Unknown";
+
+    if (therapyNote.Adaptive.RecordingConfiguration) {
+      const Recordings = therapyNote.Adaptive.RecordingConfiguration.Config;
+      if (Recordings.SensingSetup) {
+        return Recordings.SensingSetup.FrequencyInHertz + " Hz";
+      }
+    }
+    return "Unknown";
+  };
+
+  const getTherapyName = (therapyNote) => {
+    return getStimulationParameters(therapyNote) + " Sense: " + getSensingParameters(therapyNote);
+  };
+
   useEffect(() => {
     if (!participant_uid) {
       navigate("/database", {replace: false});
@@ -107,7 +136,9 @@ import { dictionary, dictionaryLookup } from "assets/translation.js";
               availableChannels.push(channelName);
             }
             if (response.data.ChronicNeuralActivity[i].Description[j].Bypass) continue;
-            const therapyName = channelName + " (" + response.data.ChronicNeuralActivity[i].Description[j].Stimulation + " Sense: " + response.data.ChronicNeuralActivity[i].Description[j].SensingFrequency + ")"
+            const therapyNote = response.data.ChronicNeuralActivity[i].TherapyNote[j];
+            const therapyName = channelName + " (" + getTherapyName(therapyNote) + ")";
+            //const therapyName = channelName + " (" + response.data.ChronicNeuralActivity[i].Description[j].Stimulation + " Sense: " + response.data.ChronicNeuralActivity[i].Description[j].SensingFrequency + ")"
             if (!availableTherapy.includes(therapyName)) {
               availableTherapy.push(therapyName);
             }
