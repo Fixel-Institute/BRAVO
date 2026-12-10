@@ -54,7 +54,6 @@ function TherapyTimelineSummary({height, onTimeClick, rangeSlider, figureTitle})
       ParticipantId: participant_uid,
       RequestType: "TherapyTimelineSummary"
     }).then((response) => {
-      console.log(response.data);
       setParameterHistory(response.data.TherapyTimelineSummary);
       setSummaryText(response.data.AISummary);
       setTherapyTarget((state) => {
@@ -128,7 +127,7 @@ function TherapyTimelineSummary({height, onTimeClick, rangeSlider, figureTitle})
     if (!therapyTarget.active) return;
 
     let graphingData = [];
-    const therapyList = parameterHistory.sort((a, b) => a.DateSeconds - b.DateSeconds).map((a) => a.TherapyList.filter((b) => b.Target == therapyTarget.active).map((b) => ({...b, ContactString: getContactString(b), Date: a.DateSeconds}))).filter((a) => a.length > 0);
+    const therapyList = parameterHistory.sort((a, b) => a.DateSeconds - b.DateSeconds).map((a) => a.TherapyList.filter((b) => b && b.Target == therapyTarget.active).map((b) => ({...b, ContactString: getContactString(b), Date: a.DateSeconds}))).filter((a) => a.length > 0);
 
     if (parameterToView.active == "Contact") {
       let TherapyBlocks = [];
@@ -157,7 +156,7 @@ function TherapyTimelineSummary({height, onTimeClick, rangeSlider, figureTitle})
       const colors = colormap({
         colormap: 'viridis',
         nshades: uniqueContactGroup.length < 9 ? 9 : uniqueContactGroup.length,
-      })
+      });
       
       const xValues = [];
       const yValues = [];
@@ -268,15 +267,6 @@ function TherapyTimelineSummary({height, onTimeClick, rangeSlider, figureTitle})
     setGraphingData(graphingData);
   }, [fig, therapyTarget.active, parameterToView.active])
 
-  const refreshRender = () => {
-    for (let i in graphingData) {
-      if (graphingData[i].type === "line") {
-        fig.plot(graphingData[i].x, graphingData[i].y, graphingData[i].options);
-        //fig.setYlim([-graphingData[i].ylim*1.1, graphingData[i].ylim*1.1]);
-      }
-    }
-  }
-
   const setLayoutShape = (therapyBlock) => {
     let uniqueContactGroup = [];
     for (let i in therapyBlock) {
@@ -359,12 +349,8 @@ function TherapyTimelineSummary({height, onTimeClick, rangeSlider, figureTitle})
       for (let i in graphingData) {
         const {xLim, shapeGroups, uniqueContactGroup} = setLayoutShape(graphingData[i].therapyBlocks);
         fig.setLayoutProps({ hovermode: "x", hoverdistance: 1,
-          margin: {
-            l: 180
-          },
-          yaxis: {
-            automargin: true
-          },
+          margin: { l: 180 },
+          yaxis: { automargin: true },
           shapes: shapeGroups,
           xaxis: {
             type: "date",
@@ -378,6 +364,7 @@ function TherapyTimelineSummary({height, onTimeClick, rangeSlider, figureTitle})
           }
         });
         fig.setYlabel("");
+        fig.scatter([new Date(xLim[0]*1000), new Date(xLim[1]*1000)], [-0.5, uniqueContactGroup.length-0.5], {marker: {opacity: 0.01}});
         fig.setYlim([-0.5, uniqueContactGroup.length-0.5]);
         fig.setXlim([new Date(xLim[0]*1000), new Date(xLim[1]*1000)]);
         fig.setTickValue(uniqueContactGroup.map((value, index) => index), "y");
