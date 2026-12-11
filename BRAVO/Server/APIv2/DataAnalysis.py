@@ -40,7 +40,7 @@ from django.http import HttpResponse
 
 from Server import models
 from modules.HelperFunctions import sanitize_input, get_or_none, json_compliant_handler
-from modules import Database, DataCurator, DataAnalysis
+from modules import Database, DataCurator, DataAnalysis, Therapy
 from modules.AsyncJobScheduler import ProcessingScheduler
 
 DATABASE_PATH = os.environ.get('DATASERVER_PATH')
@@ -112,4 +112,62 @@ class QueryTimeseriesAnalysis(RestViews.APIView):
             return response
 
         return Response(status=400, data={"message": "Malformed Input"})
-    
+
+class QueryNeuralActivitySummary(RestViews.APIView):
+    """
+    API Endpoint for querying available timeseries analyses and requesting processed data.
+    """
+
+    parser_classes = [RestParsers.JSONParser]
+    permission_classes = [IsAuthenticated]
+    renderer_classes = [BinaryRenderer]
+
+    @method_decorator(csrf_protect if not settings.DEBUG else csrf_exempt)
+    def post(self, request):
+        if not get_or_none(sanitize_input)(request.data, required_keys=["ParticipantId", "RequestType"], accepted_keys=["ProcessingConfiguration", "TimezoneName"]):
+            return Response(status=400, data={"message": "Malformed Input"})
+        
+        Permissions = Database.checkAccessPermission(request.user, request.data["ParticipantId"], 
+                                study_uid=request.user.configuration["ActiveStudy"] if "ActiveStudy" in request.user.configuration.keys() else None)
+        if not Permissions:
+            return Response(status=403)
+
+        if request.data["RequestType"] == "ChronicTimeline":
+            if "ProcessingConfiguration" in request.data.keys():
+                userConfig, _ = Database.retrieveProcessingSettings({"ProcessingConfiguration": request.data["ProcessingConfiguration"]})
+            else:
+                userConfig, _ = Database.retrieveProcessingSettings(request.user.configuration)
+            
+            Analysis = DataAnalysis.queryChronicNeuralActivity(request.data["ParticipantId"], userConfig)
+            Participant = models.Participant.find(uid=request.data["ParticipantId"])
+            Metadata = Therapy.queryTherapyHistoryMetadata(Participant)
+            CircadianImages = DataAnalysis.queryChronicNeuralActivitySummary(Analysis, Metadata["TherapyVisitDates"][-1]["Date"] - 3600*24*60, TimezoneName=request.data["TimezoneName"])
+            for i in range(len(CircadianImages)):
+                CircadianImages[i]["Message"] = DataAnalysis.createAgenticAI_ChronicNeuralActivityImages(CircadianImages[i])
+                
+            return Response(status=200, data=CircadianImages)
+        
+        elif request.data["RequestType"] == "BaselineSurvey":
+            if "ProcessingConfiguration" in request.data.keys():
+                userConfig, _ = Database.retrieveProcessingSettings({"ProcessingConfiguration": request.data["ProcessingConfiguration"]})
+            else:
+                userConfig, _ = Database.retrieveProcessingSettings(request.user.configuration)
+            
+            Analysis = DataAnalysis.queryNeuralActivitySnapshot(request.data["ParticipantId"], userConfig)
+            SurveySnapshots = DataAnalysis.queryNeuralActivitySnapshotSummary(Analysis, TimezoneName=request.data["TimezoneName"])
+            SurveySnapshots = [SurveySnapshots[key] for key in SurveySnapshots.keys() if SurveySnapshots[key]["Figure"]]
+            for i in range(len(SurveySnapshots)):
+                SurveySnapshots[i]["Message"] = DataAnalysis.createAgenticAI_BaselineNeuralActivitySummary(SurveySnapshots[i])
+            #Participant = models.Participant.find(uid=request.data["ParticipantId"])
+            #Metadata = Therapy.queryTherapyHistoryMetadata(Participant)
+            #CircadianImages = DataAnalysis.queryChronicNeuralActivitySummary(Analysis, Metadata["TherapyVisitDates"][-1]["Date"] - 3600*24*60, TimezoneName=request.data["TimezoneName"])
+            #for i in range(len(CircadianImages)):
+            #    CircadianImages[i]["Message"] = DataAnalysis.createAgenticAI_ChronicNeuralActivityImages(CircadianImages[i])
+                
+            return Response(status=200, data=SurveySnapshots)
+
+        elif request.data["RequestType"] == "BaselineSurveySummary":
+            FeatureSummary = DataAnalysis.queryNeuralActivitySnapshotFeatures()
+            return Response(status=200, data=FeatureSummary)
+        
+        return Response(status=400, data={"message": "Malformed Input"})

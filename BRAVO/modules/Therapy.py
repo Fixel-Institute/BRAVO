@@ -33,12 +33,12 @@ from Server import models
 from openai import OpenAI
 import json
 
-if "GEMINI_API_KEY" in os.environ.keys() and os.environ.get("GEMINI_API_KEY") != "":
+if "GEMINI_API_KEY" in os.environ.keys() and os.environ.get("GEMINI_API_KEY") != "" and "GEMINI_API_URL" in os.environ.keys() and os.environ.get("GEMINI_API_URL") != "":
     ai_client = OpenAI(
         api_key=os.environ.get("GEMINI_API_KEY"),
-        base_url="https://api.navigator.ai.ufl.edu"
+        base_url=os.environ.get("GEMINI_API_URL")
     )
-    ai_model = "gemma-4-31b-it"
+    ai_model = "gemini-3.5-flash-lite"
 else:
     ai_client = OpenAI(
         api_key="local",
@@ -215,6 +215,61 @@ def queryTherapyGroups(Participant):
                                 TherapyGroups.append(TherapyGroupSubset[0])
     return TherapyGroups
 
+def queryTherapyTimelineSummary(Participant):
+    TherapyHistory = queryTherapyHistory(Participant)
+    StartTherapy = TherapyHistory["TherapyTimeline"][0]["Date"]
+    TherapyModifications = TherapyHistory["TherapyModification"]
+    TherapyChangeGroups = []
+    for n in range(len(TherapyModifications)):
+        for i in range(len(TherapyHistory["TherapyModification"][n]["History"])-1):
+            if TherapyHistory["TherapyModification"][n]["History"][i]["Type"] == "TherapyChangeGroup" and TherapyHistory["TherapyModification"][n]["History"][i]["Therapy"] is not None:
+                TherapyChangeGroups.append(TherapyHistory["TherapyModification"][n]["History"][i])
+    TherapyGroup = TherapyChangeGroupsToDataFrame(TherapyChangeGroups, StartTherapy)
+    TherapyGroup = sorted(TherapyGroup, key=lambda x: x["DateSeconds"])
+
+    UniqueTargets = []
+    for n in range(len(TherapyGroup)):
+        for i in range(len(TherapyGroup[n]["Targets"])):
+            if not TherapyGroup[n]["Targets"][i] in UniqueTargets:
+                UniqueTargets.append(TherapyGroup[n]["Targets"][i])
+
+    SystemMessage = ""
+    for target in UniqueTargets:
+        SystemMessage += "The following JSON string describe a list of Therapy object for " + target + ": \n"
+        GroupList = []
+        for n in range(len(TherapyGroup)):
+            for i in range(len(TherapyGroup[n]["TherapyList"])):
+                if TherapyGroup[n]["TherapyList"][i]["Target"] == target:
+                    Description = {
+                        "Date": datetime.fromtimestamp(TherapyGroup[n]["DateSeconds"]).strftime("%Y-%m-%d %H:%M:%S"),
+                        "TherapyType": TherapyGroup[n]["TherapyList"][i]["TherapyType"],
+                        "Frequency": TherapyGroup[n]["TherapyList"][i]["Frequency"],
+                        "PulseWidth": TherapyGroup[n]["TherapyList"][i]["PulseWidth"],
+                        "Amplitude": TherapyGroup[n]["TherapyList"][i]["Amplitude"],
+                    }
+                    if not Description["TherapyType"] == "Interleaving":
+                        Description["TherapyType"] = "Standard"
+                    if Description["TherapyType"] == "Interleaving":
+                        Description["Cycling"] = []
+                        Description["Contact"] = []
+                        for j in range(len(TherapyGroup[n]["TherapyList"][i]["Cycling"])):
+                            if TherapyGroup[n]["TherapyList"][i]["Cycling"][j] == 1:
+                                Description["Cycling"].append("Continuous")
+                            else:
+                                Description["Cycling"].append("Cycling Duty Cycle: " + str(TherapyGroup[n]["TherapyList"][i]["Cycling"][j]*100) + "%. Cycling Period: " + str(TherapyGroup[n]["TherapyList"][i]["CyclingPeriod"]) + " seconds")
+                            Description["Contact"].append("Stimulation Contact: " + str(TherapyGroup[n]["TherapyList"][i]["Contact"][j]) + ". Return Contact: " + str(TherapyGroup[n]["TherapyList"][i]["ReturnContact"][j]))
+                    else:
+                        if TherapyGroup[n]["TherapyList"][i]["Cycling"] == 1:
+                            Description["Cycling"] = "Continuous"
+                        else:
+                            Description["Cycling"] = "Cycling Duty Cycle: " + str(TherapyGroup[n]["TherapyList"][i]["Cycling"]*100) + "%. Cycling Period: " + str(TherapyGroup[n]["TherapyList"][i]["CyclingPeriod"]) + " seconds"
+                        Description["Contact"] = "Stimulation Contact: " + str(TherapyGroup[n]["TherapyList"][i]["Contact"]) + ". Return Contact: " + str(TherapyGroup[n]["TherapyList"][i]["ReturnContact"])
+                    GroupList.append(Description)
+        SystemMessage += json.dumps(GroupList)
+        SystemMessage += "\n\n"
+
+    return SystemMessage
+
 def parse_llm_response_to_json(llm_response: str) -> dict:
     """
     Parses an LLM response string containing a JSON block into a Python dict.
@@ -360,13 +415,14 @@ def TherapyChangeGroupsToDataFrame(TherapyChangeGroups, StartTherapy):
     return data
 
 def createAgenticAI_TherapyTimelineSummary(therapyTimelineString):
-    with open(os.path.join(os.path.dirname(__file__), "AgenticAI", "TherapyTimelineSummary.md"), "r") as f:
-        SYSTEM_PROMPT = f.read()
-
     AI_input_token = [
         {
             "role": "system",
-            "content": SYSTEM_PROMPT,
+            "content": "The user will be providing a JSON string that describes a list of therapy objects. "
+                        "Your task is to analyze the therapy timeline and provide a concise summary of the therapy changes, "
+                        "highlighting any significant modifications, trends, or patterns observed in the therapy history. "
+                        "Focus on the key aspects of the therapy changes and provide insights that could be useful for understanding the participant's therapy progression. "
+                        "Highlight any notable changes in the last 60 days of therapy changes. The summary should be clear, informative, and suitable for a clinical context.",
         },
         {
             "role": "user",
@@ -407,7 +463,6 @@ def createAgenticAI_TherapyTimelineSummary(therapyTimelineString):
     
     else:
         return cache.response if cache else "Error: No cache found and LLM API is not available."
-
 
 def createTherapyTimeline(TherapyHistory):
     AllSessionDates = []

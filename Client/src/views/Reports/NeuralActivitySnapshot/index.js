@@ -167,6 +167,16 @@ function NeuralActivitySnapshot() {
     }).catch((error) => {
       SessionController.displayError(error, setAlert);
     });
+
+    SessionController.query("/api/v2/queryNeuralActivitySummary", {
+      RequestType: "BaselineSurveySummary",
+      ParticipantId: participant_uid
+    }).then((response) => {
+      console.log(response.data)
+      //setFeatureSummary(response.data);
+    }).catch((error) => {
+      SessionController.displayError(error, setAlert);
+    });
     
   }, [participant_uid]);
 

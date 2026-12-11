@@ -26,4 +26,5 @@ from . import Therapy, DataAnalysis
 urlpatterns = [
     path('queryTherapyHistory', Therapy.QueryTherapyHistory.as_view()),
     path('queryTimeseriesAnalysis', DataAnalysis.QueryTimeseriesAnalysis.as_view()),
+    path('queryNeuralActivitySummary', DataAnalysis.QueryNeuralActivitySummary.as_view()),
 ]

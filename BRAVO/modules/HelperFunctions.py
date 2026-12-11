@@ -77,7 +77,7 @@ def sanitize_input(data, required_keys=[], accepted_keys=[]):
     
     hasKey = []
     for key in data:
-        if not key in accepted_keys and len(accepted_keys) > 0:
+        if (not key in accepted_keys and not key in required_keys) and len(accepted_keys) > 0:
             raise Exception("Unaccepted Form Data Received. Malformed Request.")
         if key in required_keys:
             hasKey.append(key)

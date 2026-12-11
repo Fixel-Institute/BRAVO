@@ -206,7 +206,7 @@ export default function DashboardOverview() {
                 <Grid item xs={12} sx={{marginTop: 2}}>
                   <ParticipantTable data={filteredParticipants} />
                 </Grid>
-              ) : ( <LoadingProgress /> )}
+              ) : ( <Grid item xs={12} sx={{marginTop: 2}}> <MDTypography variant="h5">{"No participants found."}</MDTypography> </Grid> )}
             </Grid>
           </MDBox>
         </Card>

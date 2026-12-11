@@ -29,11 +29,14 @@ from filelock import Timeout, FileLock
 import datetime
 import time
 import zstandard as zstd
+import pytz
 
+import io, base64
 import numpy as np
 from scipy import signal, stats, optimize, ndimage
 import pywt
 from specparam import SpectralModel
+import matplotlib.pyplot as plt
 
 from Server import models
 import modules.utility.SignalProcessingUtility as SPU
@@ -48,6 +51,22 @@ from modules.AnalysisPipelineScripts import ExtractSpectralFeaturesDuringStimula
 from modules.SurveyForms import RedcapForm
 #from modules.AIModels.ContactSelection.ContactSelection import ContactPredictor
 #from modules.AIModels.ContactSelection_VerWong2026.ContactSelection import ContactPredictor as ContactPredictor_VerWong2026
+
+from openai import OpenAI
+import json
+
+if "GEMINI_API_KEY" in os.environ.keys() and os.environ.get("GEMINI_API_KEY") != "" and "GEMINI_API_URL" in os.environ.keys() and os.environ.get("GEMINI_API_URL") != "":
+    ai_client = OpenAI(
+        api_key=os.environ.get("GEMINI_API_KEY"),
+        base_url=os.environ.get("GEMINI_API_URL")
+    )
+    ai_model = "gemini-3.5-flash-lite"
+else:
+    ai_client = OpenAI(
+        api_key="local",
+        base_url="http://localhost:8000/v1"
+    )
+    ai_model = "openai/gpt-oss-20b"
 
 DATABASE_PATH = os.environ.get('DATASERVER_PATH')
 HASH_KEY = os.environ.get('DATASERVER_HASHKEY')
@@ -496,71 +515,6 @@ def processCustomizedPipeline(analysis):
             PreviousOutput = analysis.metadata["Nodes"][i][j]["result"]
 
     analysis.save()
-
-
-    """
-    for edge in analysis.metadata["Edges"]:
-        edge["Input"] = [node for node in analysis.metadata["Nodes"] if node["id"] == edge["source"]][0]
-        edge["Output"] = [node for node in analysis.metadata["Nodes"] if node["id"] == edge["target"]][0]
-    
-    def checkProcessingState():
-        for node in analysis.metadata["Nodes"]:
-            if not "Result" in node["data"].keys():
-                return True
-        return False
-
-    Counter = 0
-    while checkProcessingState() and Counter < 1000:
-        Counter += 1
-
-        for node in analysis.metadata["Nodes"]:
-            if "Result" in node["data"].keys():
-                continue
-
-            InputReady = True
-            InputNodes = []
-            for edge in analysis.metadata["Edges"]:
-                if edge["target"] == node["id"]:
-                    if not "Result" in edge["Input"]["data"].keys():
-                        InputReady = False
-                    InputNodes.append(edge["Input"])
-            
-            if InputReady:
-                if node["type"] == "RecordingNode":
-                    node["data"]["Result"] = True
-                
-                elif node["type"] == "RecordingGroupNode":
-                    recording = models.Recording.find(type=node["type"], metadata={ "RecordingList": node["data"]["List"], }, source=source)
-                    if recording:
-                        node["data"]["Result"] = recording.uid
-                        continue
-
-                    ProcessedData = []
-                    recordings = models.Recording.find_all(uid__in=[input["data"]["Id"] for input in InputNodes])
-                    for recording in recordings:
-                        Data = Database.loadSourceFile(recording.pointer, recording.hashed)
-                        ProcessedData.append(Data)
-                    
-                    recording = models.Recording(name=node["data"]["Name"], type=node["type"], metadata={
-                        "RecordingList": node["data"]["List"],
-                    }, source=source)
-                    filename = DATABASE_PATH + "recordings" + os.path.sep + source.owner.uid + os.path.sep + recording.uid + ".bdat"
-                    hashed = Database.saveSourceFile({
-                        "DataType": "Original",
-                        "Data": ProcessedData,
-                    }, filename)
-                    # TODO: Error handling
-                    recording.pointer = filename
-                    recording.hashed = hashed
-                    recording.save()
-
-                    node["data"]["Result"] = recording.uid
-                
-                elif node["type"] == "SingleInputProcessingNode":
-                    if len(InputNodes) == 0:
-                        raise Exception("No Input provided for processing node.")
-                    node = handleProcessingNode(node, InputNodes[0])
-    """
 
 def handleProcessingNode(node, participant_uid, input_uid):
     recording = models.Recording.find(uid=input_uid)
@@ -2494,12 +2448,15 @@ def queryNeuralActivitySnapshot(participant_uid, config):
         if "MedtronicPSD" in Data["Descriptor"].keys():
             for channel in Data["ChannelNames"]:
                 found = False
-                #for psd in Data["Descriptor"]["MedtronicPSD"]:
-                #    if psd and psd["Hemisphere"].split(".")[1]:
-                #        if channel.startswith(psd["SensingElectrodes"].split(".")[1]):
-                #            MedtronicPSDs.append(psd)
-                #            found = True
-                #            break
+                try:
+                    for psd in Data["Descriptor"]["MedtronicPSD"]:
+                        if psd and psd["Hemisphere"].split(".")[1]:
+                            if channel.startswith(psd["SensingElectrodes"].split(".")[1]):
+                                MedtronicPSDs.append(psd)
+                                found = True
+                                break
+                except Exception as e:
+                    print(f"Error processing MedtronicPSD for channel {channel}: {e}")
 
                 if not found:
                     MedtronicPSDs.append(None)
@@ -2535,6 +2492,25 @@ def queryNeuralActivitySnapshot(participant_uid, config):
         }})
 
     return NeuralActivitySnapshot
+
+def queryNeuralActivitySnapshotFeatures():
+    start_time = time.time()
+    FeatureList = models.Recording.find_all(type="SpectralFeatures").values("metadata")
+    FeatureList = pd.DataFrame([feature["metadata"] for feature in FeatureList if feature is not None])
+    end_time = time.time()
+
+    # drop columns with .1 or .2 or .3 in the name
+    FeatureList = FeatureList.loc[:, ~FeatureList.columns.str.contains(r'\.\d+$')]
+
+    SharedColumns = FeatureList.columns[~FeatureList.columns.str.startswith(("Left_", "Right_"))]
+    HemisphereFeatures = []
+    for Hemisphere in ("Left_", "Right_"):
+        Columns = FeatureList.columns[FeatureList.columns.str.startswith(Hemisphere)]
+        Features = FeatureList.loc[:, Columns].rename(columns=lambda name: name[len(Hemisphere):])
+        HemisphereFeatures.append(pd.concat([FeatureList.loc[:, SharedColumns], Features], axis=1))
+    FeatureList = pd.concat(HemisphereFeatures, ignore_index=True)
+
+    return FeatureList
 
 def processNeuralActivitySnapshot(recording, data, config):
     ProcessedData = models.Recording.find(original=recording, type="NeuralActivitySnapshot", metadata=config)
@@ -3039,6 +3015,403 @@ def queryChronicNeuralActivity(participant_uid, config):
                 del ChronicNeuralActivity["Annotations"][i]["Recording"]
 
     return ChronicNeuralActivity
+
+def getTherapyStringFromTherapyNote(therapyNote):
+    try:
+        ContactString = "+".join(sorted(therapyNote["Stimulation"][0]["Contact"])).replace("E01-A+E01-B+E01-C", "E01").replace("E02-A+E02-B+E02-C", "E02")
+        FrequencyString = str(therapyNote["Stimulation"][0]["Frequency"]) + " Hz"
+        PulseWidthString = str(therapyNote["Stimulation"][0]["Pulsewidth"]) + " μs"
+        TherapyString = ContactString + " " + FrequencyString + " " + PulseWidthString
+        return TherapyString
+    except Exception as e:
+        print("Error in getTherapyStringFromTherapyNote: ", e)
+    return "Unknown"
+
+def getSensingStringFromTherapyNote(therapyNote):
+    try:
+        SensingString = "Unknown"
+        if "Adaptive" in therapyNote and "RecordingConfiguration" in therapyNote["Adaptive"] and "Config" in therapyNote["Adaptive"]["RecordingConfiguration"]:
+            Recordings = therapyNote["Adaptive"]["RecordingConfiguration"]["Config"]
+            if "SensingSetup" in Recordings and "FrequencyInHertz" in Recordings["SensingSetup"]:
+                SensingString = str(Recordings["SensingSetup"]["FrequencyInHertz"]) + " Hz"
+        if "Adaptive" in therapyNote and "StimulationConfiguration" in therapyNote["Adaptive"] and "Config" in therapyNote["Adaptive"]["StimulationConfiguration"]:
+            if "Bypass" in therapyNote["Adaptive"]["StimulationConfiguration"]["Config"]:
+                SensingString += " (Bypass)"
+    except Exception as e:
+        print("Error in getSensingStringFromTherapyNote: ", e)
+    return SensingString
+
+def queryNeuralActivitySnapshotSummary(Analysis, TimezoneName):
+    NeuralActivitySnapshotSummary = {}
+    tzinfo = pytz.timezone(TimezoneName)
+
+    LastKnownSession = "1970-01-01"
+    AvailableChannels = []
+
+    for i in range(len(Analysis["Recordings"])):
+        utc_dt = datetime.datetime.fromtimestamp(Analysis["Recordings"][i]["Date"]).replace(tzinfo=pytz.utc)
+        local_dt = utc_dt.astimezone(tzinfo)
+        Analysis["Recordings"][i]["SessionDate"] = local_dt.strftime("%Y-%m-%d")
+        if Analysis["Recordings"][i]["SessionDate"] > LastKnownSession: 
+            LastKnownSession = Analysis["Recordings"][i]["SessionDate"]
+        for channel in Analysis["Recordings"][i]["Channels"]:
+            ChannelName = channel.split(": ")[1]
+            ContactName = ChannelName.split(" ")[-1]
+            ChannelName = ChannelName.replace(" " + ContactName, "")
+            if not ChannelName in AvailableChannels:
+                AvailableChannels.append(ChannelName)
+
+    for channel in AvailableChannels:
+        NeuralActivitySnapshotSummary[channel + " Levels"] = { "Contacts": [], "Data": [], "Figure": "", "Message": "" }
+        NeuralActivitySnapshotSummary[channel + " Segments"] = { "Contacts": [], "Data": [], "Figure": "", "Message": "" }
+
+    for i in range(len(Analysis["Recordings"])):
+        if Analysis["Recordings"][i]["SessionDate"] == LastKnownSession:
+            for j in range(len(Analysis["Recordings"][i]["Channels"])):
+                for channel in AvailableChannels:
+                    for contacts in [" E00-E02", " E01-E03", " E00-E03", " E00-E01", " E01-E02", " E02-E03"]:
+                        if channel + contacts in Analysis["Recordings"][i]["Channels"][j]:
+                            if not channel + contacts in NeuralActivitySnapshotSummary[channel + " Levels"]["Contacts"]:
+                                NeuralActivitySnapshotSummary[channel + " Levels"]["Contacts"].append(channel + contacts)
+                                NeuralActivitySnapshotSummary[channel + " Levels"]["Data"].append(Analysis["Recordings"][i]["PSDs"][j])
+                                break
+                            
+    colors = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf"]
+    for key in NeuralActivitySnapshotSummary.keys():
+        if len(NeuralActivitySnapshotSummary[key]["Contacts"]) == 0:
+            continue
+
+        fig = plt.figure(figsize=(6,4))
+        ax = fig.add_subplot(111)
+        for i in range(len(NeuralActivitySnapshotSummary[key]["Contacts"])):
+            ax.plot(NeuralActivitySnapshotSummary[key]["Data"][i]["Frequency"], NeuralActivitySnapshotSummary[key]["Data"][i]["Power"], 
+                    linewidth=2, color=colors[i],
+                    label=NeuralActivitySnapshotSummary[key]["Contacts"][i])
+            ax.fill_between(NeuralActivitySnapshotSummary[key]["Data"][i]["Frequency"], 
+                            NeuralActivitySnapshotSummary[key]["Data"][i]["Power"] - NeuralActivitySnapshotSummary[key]["Data"][i]["stdPower"] * 3 / np.sqrt(NeuralActivitySnapshotSummary[key]["Data"][i]["nObservation"]), 
+                            NeuralActivitySnapshotSummary[key]["Data"][i]["Power"] + NeuralActivitySnapshotSummary[key]["Data"][i]["stdPower"] * 3 / np.sqrt(NeuralActivitySnapshotSummary[key]["Data"][i]["nObservation"]), color=colors[i], alpha=0.1)
+        
+        ax.set_yscale("log")
+        ax.set_ylim([1e-3, 1e1])
+        ax.set_xlim([0, 100])
+        ax.set_xlabel("Frequency (Hz)", fontsize=15)
+        ax.set_ylabel("Power (μV²/Hz)", fontsize=15)
+        ax.legend()
+
+        plt.tight_layout()
+
+        buf = io.BytesIO()
+        fig.savefig(buf, format='png', dpi=100)
+        NeuralActivitySnapshotSummary[key]["Figure"] = base64.b64encode(buf.getvalue()).decode('utf-8')
+        plt.close(fig)
+
+    return NeuralActivitySnapshotSummary
+
+def queryChronicNeuralActivitySummary(Analysis, StartTime, TimezoneName):
+    ChronicNeuralActivitySummary = []
+    IncludedSessions = []
+
+    tzinfo = pytz.timezone(TimezoneName)
+    DayClock = np.arange(0, 24, 0.1)
+
+    LastSettingCache = {}
+
+    for i in range(len(Analysis["ChronicNeuralActivity"])):
+        Analysis["ChronicNeuralActivity"][i]["Time"] = np.array(Analysis["ChronicNeuralActivity"][i]["Time"])
+        Analysis["ChronicNeuralActivity"][i]["Data"] = np.array(Analysis["ChronicNeuralActivity"][i]["Data"])
+        if np.any(Analysis["ChronicNeuralActivity"][i]["Time"] >= StartTime) and len(Analysis["ChronicNeuralActivity"][i]["Time"]) > 6*24*5:
+            ChronicNeuralActivity = Analysis["ChronicNeuralActivity"][i]
+            for j in range(0, len(ChronicNeuralActivity["ChannelNames"]), 2):
+                SensingString = getSensingStringFromTherapyNote(ChronicNeuralActivity["TherapyNote"][j])
+                TherapyString = getTherapyStringFromTherapyNote(ChronicNeuralActivity["TherapyNote"][j])
+
+                if len(IncludedSessions) == 0 or (IncludedSessions[-1]["SensingString"] != SensingString or IncludedSessions[-1]["TherapyString"] != TherapyString or IncludedSessions[-1]["ChannelNames"] != ChronicNeuralActivity["ChannelNames"][j]):
+                    LastSettingCache[ChronicNeuralActivity["ChannelNames"][j]] = {
+                        "SensingString": SensingString,
+                        "TherapyString": TherapyString,
+                        "CurrentIndex": len(IncludedSessions)
+                    }
+                    
+                    IncludedSessions.append({
+                        "SensingString": SensingString,
+                        "TherapyString": TherapyString,
+                        "ChannelNames": ChronicNeuralActivity["ChannelNames"][j],
+                        "SessionTime": ChronicNeuralActivity["Time"],
+                        "SessionData": ChronicNeuralActivity["Data"][j:j+2,:]
+                    })
+
+                else:
+                    IncludedSessions[-1]["SessionData"] = np.concatenate((IncludedSessions[-1]["SessionData"], ChronicNeuralActivity["Data"][j:j+2,:]), axis=1)
+                    IncludedSessions[-1]["SessionTime"] = np.concatenate((IncludedSessions[-1]["SessionTime"], ChronicNeuralActivity["Time"]))
+
+    IncludedSessions = sorted(IncludedSessions, key=lambda x: x["ChannelNames"] + str(x["SessionTime"][0]))
+
+    for session in IncludedSessions:
+        CircadianTimes = []
+        for timestamp in session["SessionTime"]:
+            utc_dt = datetime.datetime.fromtimestamp(timestamp).replace(tzinfo=pytz.utc)
+            local_dt = utc_dt.astimezone(tzinfo)
+            seconds_since_midnight = ( local_dt.hour * 3600 + local_dt.minute * 60 + local_dt.second )
+            CircadianTimes.append(seconds_since_midnight)
+        CircadianTimes = np.array(CircadianTimes)
+
+        NormData = session["SessionData"].copy()
+        DayIndex = np.zeros(len(CircadianTimes), dtype=int)
+        CurrentDay = 0
+        for timestamp in range(len(session["SessionTime"])):
+            selected_lfps = (session["SessionTime"] < session["SessionTime"][timestamp] + 3600 * 24 * 1) & (session["SessionTime"] > session["SessionTime"][timestamp] - 3600 * 24 * 1)
+            if np.sum(selected_lfps) > 3:
+                NormData[:, timestamp] = (session["SessionData"][:, timestamp] - np.nanmean(session["SessionData"][:, selected_lfps], axis=1)) / np.nanstd(session["SessionData"][:, selected_lfps], axis=1)
+            else:
+                NormData[:, timestamp] = np.nan
+
+            if timestamp > 0 and CircadianTimes[timestamp] - CircadianTimes[timestamp-1] < 0:
+                CurrentDay += 1          
+            DayIndex[timestamp] = CurrentDay
+
+        RawData = session["SessionData"].T.copy()
+        MedianCircadian = np.zeros(len(DayClock))
+        TileCircadian = np.zeros((len(DayClock), 2))
+        NormData = np.apply_along_axis( np.convolve, 1, NormData, np.ones(5) / 5, mode="same" )
+        RawData = np.apply_along_axis( np.convolve, 0, RawData, np.ones(5) / 5, mode="same" )
+
+        CircadianRhythmSummary = {"SessionStartTime": session["SessionTime"][0], "SessionEndTime": session["SessionTime"][-1], 
+                                "ChannelNames": session["ChannelNames"],
+                                "TherapyString": session["TherapyString"], "SensingString": session["SensingString"], "Message": ""}
+    
+        fig = plt.figure(figsize=(6,4))
+        ax = fig.add_subplot(111)
+        twinax = ax.twinx()
+
+        for k in range(2):
+            NormDayMatrix = np.zeros((len(DayClock), CurrentDay + 1))
+            for d in range(CurrentDay + 1):
+                for t in range(len(DayClock)):
+                    selected_lfps = (DayIndex == d) & (CircadianTimes >= (DayClock[t]-0.1)*3600) & (CircadianTimes <= (DayClock[t]+0.1)*3600)
+                    if np.sum(selected_lfps) > 0:
+                        NormDayMatrix[t, d] = np.nanmean(NormData[k, selected_lfps])
+                    else:
+                        NormDayMatrix[t, d] = np.nan
+                        
+            for t in range(len(DayClock)):
+                NormDayMatrix[t, np.isnan(NormDayMatrix[t, :])] = np.nanmean(NormDayMatrix[t, :])
+                selected_lfps = (CircadianTimes >= (DayClock[t]-0.2)*3600) & (CircadianTimes <= (DayClock[t]+0.2)*3600)
+                if not np.any(selected_lfps):
+                    MedianCircadian[t] = np.nan
+                    TileCircadian[t,:] = np.nan
+                else:
+                    MedianCircadian[t] = np.nanmedian(RawData[selected_lfps, k])
+                    TileCircadian[t,:] = np.percentile(RawData[selected_lfps, k], [25, 75])
+
+            if k == 1:
+                twinax.plot(DayClock, MedianCircadian, color="red", linewidth=2)
+                twinax.fill_between(DayClock, TileCircadian[:,0], TileCircadian[:,1], color="red", alpha=0.2)
+                twinax.set_ylabel("Stimulation Amplitude (mA)", fontsize=15, color="red")
+                twinax.tick_params(axis="y", colors="red")
+                twinax.set_ylim([0, np.nanmax(TileCircadian[:,1])*1.2])
+            else:
+                ax.plot(DayClock, MedianCircadian, color="blue", linewidth=2, label="Median")
+                ax.fill_between(DayClock, TileCircadian[:,0], TileCircadian[:,1], color="blue", alpha=0.2)
+                ax.set_ylabel("LFP Power (a.u.)", fontsize=15)
+                ax.set_ylim([np.nanmin(TileCircadian[:,0])*0.8, np.nanmax(TileCircadian[:,1])*1.2])
+                
+            ax.set_title(session["ChannelNames"] + " (" + session["SensingString"] + ")\n" + session["TherapyString"], fontsize=18)
+        
+            ax.set_xlim([0, 24])
+            ax.set_xticks(np.arange(0, 25, 4))
+            ax.set_xticklabels([str(int(x)) + ":00" for x in np.arange(0, 25, 4)])
+            ax.set_xlabel("Time of Day")
+
+        plt.tight_layout()
+
+        buf = io.BytesIO()
+        fig.savefig(buf, format='png', dpi=100)
+        CircadianRhythmSummary["Figure"] = base64.b64encode(buf.getvalue()).decode('utf-8')
+        CircadianRhythmSummary["Summary"] = {
+            "MedianValue": np.round(MedianCircadian, 2).tolist(),
+            "QuartileValue": np.round(TileCircadian, 2).tolist(),
+            "TimeOfDayInSecondsSinceMidnight": DayClock.tolist()
+        }
+        plt.close(fig)
+
+        ChronicNeuralActivitySummary.append(CircadianRhythmSummary)
+
+    return ChronicNeuralActivitySummary
+
+def createAgenticAI_ChronicNeuralActivityImages(b64image):
+    metadata = {key: value for key, value in b64image.items() if key != "Figure" and key != "Summary"}
+    AI_input_token = [
+        {
+            "role": "system",
+            "content": "The user will provide metadata describing a daily neural activity plot, along with the plot itself. "
+                        "The metadata includes the session and therapy details. "
+                        "Analyze the plot and metadata together, and provide a concise, descriptive summary of notable patterns or changes. "
+                        "Do not infer details that are not supported by the supplied information.",
+        },
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "text",
+                    "text": "Image metadata:\n" + json.dumps(metadata)
+                },
+                {
+                    "type": "image_url",
+                    "image_url": {
+                        "url": f"data:image/png;base64,{b64image['Figure']}"
+                    }
+                }
+            ]
+        }
+    ]
+
+    print("ChronicNeuralActivityImageSummary Input Tokens: ", len(json.dumps(AI_input_token).encode('utf-8')))
+    
+    cache = models.LLMCache.get_LLMCache(
+        name="",
+        type="ChronicNeuralActivityImageSummary",
+        message=AI_input_token,
+        metadata={
+            "model": ai_model
+        }
+    )
+
+    if not cache and ai_client:
+        print(f"Regenerating Therapy Timeline Summary with {ai_model}...")
+        try:
+            chat = ai_client.chat.completions.create(
+                model=ai_model,
+                messages=AI_input_token
+            )
+            response = chat.choices[0].message.content
+            models.LLMCache.add_LLMCache(
+                name="",
+                type="ChronicNeuralActivityImageSummary",
+                message=AI_input_token,
+                response=response,
+                metadata={
+                    "model": ai_model
+                }
+            )
+        except Exception as e:
+            print(f"Error occurred while processing the response: {e}")
+            response = "Error occurred while processing the response."
+        return response
+    
+    else:
+        return cache.response if cache else "Error: No cache found and LLM API is not available."
+
+def createAgenticAI_ChronicNeuralActivitySummary(chronicNeuralActivitySummary):
+    AI_input_token = [
+        {
+            "role": "system",
+            "content": "The user will be providing a JSON string that describes a list of daily neural activity patterns under different therapy conditions."
+                        "Some of the list is describing the stimulation amplitude and some of the list is describing the LFP power. "
+                        "Each entry in the list is sampled every 10 minutes, with the first data point starting at midnight of the day. "
+                        "The tile vector represents the 25th and 75th percentile of the data, while the median vector represents the median value of the data. "
+                        "Your task is to analyze the each pattern for each brain targets and provide a concise summary of the neural activity during the therapy period, "
+                        "highlighting any significant modifications, trends, or patterns that changes. "
+                        "Focus on the key aspects of the neural activity changes and provide insights that could be useful for understanding the participant's therapy progression. "
+                        "Highlight any notable changes. The summary should be clear, informative, and suitable for a clinical context.",
+        },
+        {
+            "role": "user",
+            "content": json.dumps(chronicNeuralActivitySummary)
+        }
+    ]
+
+    cache = models.LLMCache.get_LLMCache(
+        name="",
+        type="ChronicNeuralActivitySummary",
+        message=AI_input_token,
+        metadata={
+            "model": ai_model
+        }
+    )
+
+    if not cache and ai_client:
+        print(f"Regenerating Therapy Timeline Summary with {ai_model}...")
+        try:
+            chat = ai_client.chat.completions.create(
+                model=ai_model,
+                messages=AI_input_token
+            )
+            response = chat.choices[0].message.content
+            models.LLMCache.add_LLMCache(
+                name="",
+                type="ChronicNeuralActivitySummary",
+                message=AI_input_token,
+                response=response,
+                metadata={
+                    "model": ai_model
+                }
+            )
+        except Exception as e:
+            print(f"Error occurred while processing the response: {e}")
+            response = "Error occurred while processing the response."
+        return response
+    
+    else:
+        return cache.response if cache else "Error: No cache found and LLM API is not available."
+
+def createAgenticAI_BaselineNeuralActivitySummary(baselineNeuralActivitySummary):
+    metadata = {key: value for key, value in baselineNeuralActivitySummary.items() if key != "Figure"}
+    for i in range(len(metadata["Contacts"])):
+        metadata["Data"][i] = metadata["Contacts"][i]
+    del metadata["Contacts"][i]
+
+    AI_input_token = [
+        {
+            "role": "system",
+            "content": "The user will be providing a JSON string that describes a list of neural activity power spectral density (PSD) values for each unique channel."
+                        "The list should contain both the mean and standard deviation of the PSD values for each channel. "
+                        "Channels are all bipolar channel, represented by E00-E02, E01-E03, etc. E00 represents the most dorsal contact, while E03 represents the most ventral contact. "
+                        "Your task is to analyze the each channel's PSD values and provide a concise summary of neural activity pattern. "
+                        "For example, is there beta, alpha, or gamma peak? Is there more activity in the dorsal contacts or ventral contacts? Is there any notable changes in the PSD values across the channels? "
+                        "Focus on the key aspects of the power spectral density and provide insights that could be useful for understanding the biomarkers. "
+                        "Highlight should be clear, informative, and suitable for a clinical context.",
+        },
+        {
+            "role": "user",
+            "content": json.dumps(baselineNeuralActivitySummary)
+        }
+    ]
+
+    cache = models.LLMCache.get_LLMCache(
+        name="",
+        type="BaselineNeuralActivitySummary",
+        message=AI_input_token,
+        metadata={
+            "model": ai_model
+        }
+    )
+
+    print("BaselineNeuralActivitySummary Input Tokens: ", len(json.dumps(AI_input_token).encode('utf-8')))
+
+    if not cache and ai_client:
+        print(f"Regenerating Therapy Timeline Summary with {ai_model}...")
+        try:
+            chat = ai_client.chat.completions.create(
+                model=ai_model,
+                messages=AI_input_token
+            )
+            response = chat.choices[0].message.content
+            models.LLMCache.add_LLMCache(
+                name="",
+                type="BaselineNeuralActivitySummary",
+                message=AI_input_token,
+                response=response,
+                metadata={
+                    "model": ai_model
+                }
+            )
+        except Exception as e:
+            print(f"Error occurred while processing the response: {e}")
+            response = "Error occurred while processing the response."
+        return response
+    
+    else:
+        return cache.response if cache else "Error: No cache found and LLM API is not available."
 
 def handleSurveybasedWongAIContactSelection(participant_uid, config):
     Participant = models.Participant.find(uid=participant_uid)

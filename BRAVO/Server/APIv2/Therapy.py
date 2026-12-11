@@ -90,4 +90,9 @@ class QueryTherapyHistory(RestViews.APIView):
                 AISummary = ""
                 return Response(status=200, data={"TherapyTimelineSummary": TherapyGroup, "AISummary": AISummary})
 
+            case "RequestAISummary":
+                TherapyNarrative = Therapy.queryTherapyTimelineSummary(Participant)
+                AISummary = Therapy.createAgenticAI_TherapyTimelineSummary(TherapyNarrative)
+                return Response(status=200, data={"message": AISummary})
+
         return Response(status=400, data={"message": "Malformed Input"})

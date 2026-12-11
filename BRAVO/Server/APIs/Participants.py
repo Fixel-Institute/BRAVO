@@ -31,7 +31,7 @@ from django.views.decorators.csrf import csrf_protect, csrf_exempt
 from django.conf import settings
 
 from modules.HelperFunctions import sanitize_input, get_or_none, get_token
-from modules import Database, DataAnalysis
+from modules import Database, DataAnalysis, Therapy
 from modules.DataCurator import ExportBRAVOStructure
 from Server import models
 

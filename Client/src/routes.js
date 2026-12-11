@@ -28,7 +28,7 @@ import MDAvatar from "components/MDAvatar";
 // @mui icons
 import Icon from "@mui/material/Icon";
 
-import { MdOutlineEventAvailable, MdFitbit, MdBuildCircle, MdStorage, MdSdStorage } from "react-icons/md";
+import { MdOutlineEventAvailable, MdFitbit, MdBuildCircle, MdStorage, MdSdStorage, MdArchive } from "react-icons/md";
 import { BsCollectionFill } from "react-icons/bs"
 import { IoWatch } from "react-icons/io5";
 import { FaBrain, FaFileWaveform, FaClipboardList, FaRing, FaMicrophone, FaTimeline, FaFilter } from "react-icons/fa6";
@@ -80,6 +80,7 @@ const TimeSeriesAnalysis = lazy(() => import('views/Reports/TimeSeriesAnalysis')
 const ChronicNeuralActivity = lazy(() => import('views/Reports/ChronicNeuralActivity'));
 const ChronicTimeline = lazy(() => import('views/Reports/ChronicTimeline'));
 const SourceFiles = lazy(() => import('views/Reports/SourceFiles'));
+const SessionSummary = lazy(() => import('views/Reports/SessionSummary'));
 
 // Group Analysis
 const SurveyPeakIdentifier = lazy(() => import('views/GroupAnalysis/AnnotationTrainer/SurveyPeakIdentifier'));
@@ -268,6 +269,13 @@ const routes = {
         icon: <MdOutlineEventAvailable />,
         route: "/reports/events/:participant_uid",
         component: <ParticipantEvents />,
+      },
+      {
+        key: "session-summary",
+        name: "Session Summary",
+        icon: <MdArchive />,
+        route: "/reports/session-summary/:participant_uid",
+        component: <SessionSummary />,
       }
     ]
   },

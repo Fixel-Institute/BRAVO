@@ -65,9 +65,9 @@ function MedtronicCircadianRhythm({dataToRender, annotations, timelineRange, cir
   const getStimulationParameters = (therapyNote) => {
     if (!therapyNote) return "Unknown";
     if (!therapyNote.Stimulation) return "Unknown";
-    if (therapyNote.Stimulation.length == 0) return "Unknown";
 
     if (therapyNote.Stimulation.length > 1) return "Interleaving";
+    if (!therapyNote.Stimulation[0]) return "Unknown";
 
     let ContactString = therapyNote.Stimulation[0].Contact.sort((a, b) => a.localeCompare(b)).join("+").replace("E01-A+E01-B+E01-C", "E01").replace("E02-A+E02-B+E02-C", "E02");
     let FrequencyString = therapyNote.Stimulation[0].Frequency + " Hz";
@@ -79,13 +79,23 @@ function MedtronicCircadianRhythm({dataToRender, annotations, timelineRange, cir
     if (!therapyNote) return "Unknown";
     if (!therapyNote.Adaptive) return "Unknown";
 
+    let SensingString = "Unknown";
     if (therapyNote.Adaptive.RecordingConfiguration) {
       const Recordings = therapyNote.Adaptive.RecordingConfiguration.Config;
       if (Recordings.SensingSetup) {
-        return Recordings.SensingSetup.FrequencyInHertz + " Hz";
+        SensingString = Recordings.SensingSetup.FrequencyInHertz + " Hz";
       }
     }
-    return "Unknown";
+
+    if (therapyNote.Adaptive.StimulationConfiguration) {
+      if (therapyNote.Adaptive.StimulationConfiguration.Config) {
+        if (therapyNote.Adaptive.StimulationConfiguration.Config.Bypass) {
+          SensingString += " (Bypass)";
+        }
+      }
+    }
+
+    return SensingString;
   };
 
   const getTherapyName = (therapyNote) => {
