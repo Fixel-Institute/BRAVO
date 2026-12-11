@@ -65,6 +65,7 @@ function MedtronicCircadianRhythm({dataToRender, annotations, timelineRange, cir
   const getStimulationParameters = (therapyNote) => {
     if (!therapyNote) return "Unknown";
     if (!therapyNote.Stimulation) return "Unknown";
+    if (therapyNote.Stimulation.length == 0) return "Unknown";
 
     if (therapyNote.Stimulation.length > 1) return "Interleaving";
 
