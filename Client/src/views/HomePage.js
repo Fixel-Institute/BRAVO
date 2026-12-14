@@ -48,7 +48,7 @@ export default function HomePage() {
         </CardContent>
         <CardContent>
           <MDTypography variant={"h5"} color={"black"} align={"center"} fontSize={20}>
-            {"Version 3.1.4"}
+            {"Version 3.2.0"}
           </MDTypography>
         </CardContent>
       </Card>
