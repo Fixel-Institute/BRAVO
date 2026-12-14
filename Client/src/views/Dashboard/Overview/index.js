@@ -94,6 +94,7 @@ export default function DashboardOverview() {
 
   const navigate = useNavigate();
   
+  const [availableStudy, setAvailableStudy] = useState({active: "", options: []});
   const [newParticipantEditor, setNewParticipantEditor] = useState(false);
   const [participantInformation, setParticipantInformation] = useState({});
   const [filteredParticipants, setFilteredParticipants] = useState([]);
@@ -124,6 +125,22 @@ export default function DashboardOverview() {
   };
 
   useEffect(() => {
+    if (!user) return;
+    if (!user.InstituteId) return;
+
+    setAvailableStudy({
+      options: [{
+        Id: user.InstituteId,
+        Name: user.Institute,
+        NotStudy: true
+      }, ...user.Studies],
+      active: user.StudyId || user.InstituteId
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!availableStudy.active) return;
+    
     SessionController.query("/api/queryParticipants", {
       ParticipantGroupId: user.InstituteId
     }).then((response) => {
@@ -132,7 +149,7 @@ export default function DashboardOverview() {
       SessionController.displayError(error, setAlert);
     });
     //setContextState(dispatch, "report", "");
-  }, []);
+  }, [availableStudy.active]);
 
   const handleParticipantFilter = (event) => {
     setFilterOptions({value: event.currentTarget.value});
@@ -202,6 +219,47 @@ export default function DashboardOverview() {
                   </MDButton>
                 </MDBox>
               </Grid>
+              <Grid item xs={12}>
+                <Autocomplete
+                  selectOnFocus
+                  disableClearable
+                  options={availableStudy.options}
+                  value={availableStudy.options.find((option) => option.Id === availableStudy.active) || null}
+                  getOptionLabel={(option) => option.Name}
+                  isOptionEqualToValue={(option, value) => option.Id === value.Id}
+                  onChange={(event, newValue) => {
+                    setAlert(<LoadingProgress />);
+                    SessionController.query("/api/queryProfile", {
+                      RequestType: "ChangeActiveStudy",
+                      StudyId: newValue.NotStudy ? "" : newValue.Id
+                    }).then((response) => {
+                      setAvailableStudy((state) => ({...state, active: newValue.Id}));
+                      setAvailableParticipants([]);
+                      if (!newValue.NotStudy) {
+                        setContextState(dispatch, "user", {
+                          ...user,
+                          StudyName: response.data.Name,
+                          StudyId: response.data.Id
+                        });
+                      } else {
+                        setContextState(dispatch, "user", {
+                          ...user,
+                          StudyName: "Disabled",
+                          StudyId: ""
+                        });
+                      }
+                      setAlert(null);
+                    }).catch((error) => {
+                      SessionController.displayError(error, setAlert);
+                    });
+
+                  }}
+                  renderInput={(params) => (
+                    <TextField {...params} variant="standard" label="Select Active Study" autoComplete="off" />
+                  )}
+                />
+              </Grid>
+
               {availableParticipants.length > 0 ? (
                 <Grid item xs={12} sx={{marginTop: 2}}>
                   <ParticipantTable data={filteredParticipants} />
