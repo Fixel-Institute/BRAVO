@@ -52,7 +52,7 @@ function RecordScoreTimeline({dataToRender, form, figureTitle}) {
     }
 
     fig.subplots(1, 1, {sharex: true, sharey: true});
-    fig.setYlabel("Score", {fontsize: 15});
+    fig.setYlabel("", {fontsize: 15});
     fig.setLegend({
       x: 0, y: -0.2,
       xanchor: 'left', yanchor: "top",
@@ -80,6 +80,15 @@ function RecordScoreTimeline({dataToRender, form, figureTitle}) {
           options.push({
             type: "score",
             label: form[page].questions[i].text,
+            page: page,
+            index: i,
+            defaultActive: form[page].questions[i].activeView
+          });
+        } else if (form[page].questions[i].type == "multiple-choice") {
+          options.push({
+            type: "multiple-choice",
+            label: form[page].questions[i].text,
+            options: form[page].questions[i].options,
             page: page,
             index: i,
             defaultActive: form[page].questions[i].activeView
@@ -142,6 +151,26 @@ function RecordScoreTimeline({dataToRender, form, figureTitle}) {
           }
         })
         
+      } else if (activeScores[i].type == "multiple-choice") {
+        let xData = [], yData = [], metaData = [];
+        for (let j in dataToRender) {
+          xData.push(new Date(dataToRender[j].Date*1000));
+          // Push the value of the multiple-choice question
+          yData.push(activeScores[i].options.indexOf(dataToRender[j].Result[activeScores[i].page][activeScores[i].index]))
+          metaData.push(dataToRender[j].Result[activeScores[i].page][activeScores[i].index])
+        }
+        graphSeries.push({
+          type: "line", x: xData, y: yData, 
+          options: {
+            mode: "lines+markers",
+            linewidth: 2,
+            name: activeScores[i].label,
+            color: colors[i],
+            meta: metaData,
+            hovertemplate: `  ${activeScores[i].label}:  %{meta}<extra></extra>`,
+            showlegend: true
+          }
+        })
       } else if (activeScores[i].type == "redcapForm") {
         let xData = [], yData = [];
         for (let j in dataToRender) {
