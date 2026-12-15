@@ -145,6 +145,15 @@ elif not os.path.exists(os.path.join(BASE_DIR, 'mysql.config')):
         'default': {
             'ENGINE': 'django.db.backends.sqlite3',
             'NAME': BASE_DIR / 'db.sqlite3',
+            "OPTIONS": {
+                "timeout": 30,  # Wait up to 30s before raising "database is locked"
+                "transaction_mode": "IMMEDIATE",
+                "init_command": (
+                    "PRAGMA journal_mode=WAL;"
+                    "PRAGMA synchronous=NORMAL;"
+                    "PRAGMA busy_timeout=30000;"
+                ),
+            },
         }
     }
 
