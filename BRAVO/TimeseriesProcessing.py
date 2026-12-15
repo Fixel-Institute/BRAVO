@@ -13,6 +13,8 @@ from modules import DataAnalysis, Database
 from modules.MedtronicPercept import BrainSenseStream
 from modules.utility import SignalProcessingUtility as SPU
 
+MethodVersion = "1.1"
+
 # Default Configs
 DefaultConfig = {
     "StandardFilter": "No Filter",
@@ -29,6 +31,15 @@ DefaultConfig = {
         "FrequencyRange": [0, 100]
     }
 }
+
+def find_peak(power):
+    peaks = []
+    peak_indexes = []
+    for i in range(1, len(power)-1):
+        if power[i] > power[i-1] and power[i] > power[i+1]:
+            peaks.append(power[i])
+            peak_indexes.append(i)
+    return peaks, peak_indexes
 
 def ComputeSpectralFeatures(Frequency, PSDs):
     SpectralFeatures = {
@@ -68,23 +79,31 @@ def ComputeSpectralFeatures(Frequency, PSDs):
     # Beta Peak Detection
     peak_index, peak_params = signal.find_peaks(AperiodicExponent["MeanPSD"][(Frequency >= 5) & (Frequency <= 35)], 
                                                 prominence=0.15, distance=4, width=(1, 16))
+
+    MeanPSD = np.convolve(np.mean(PSDs, axis=1), np.ones(10)/10, mode='same')
+    peak_powers, peak_index = find_peak(MeanPSD[(Frequency >= 5) & (Frequency <= 35)])
+
     for peak in peak_index:
         PeakIndex = np.where((Frequency >= 5) & (Frequency <= 35))[0][peak]
         if Frequency[PeakIndex] <= 12:
-            PeakWidth = int(peak_params["widths"][np.where(peak_index == peak)][0] / 2.0)
+            #PeakWidth = int(peak_params["widths"][np.where(peak_index == peak)][0] / 2.0)
+            PeakWidth = int(2)
             SpectralFeatures["AlphaPeakCount"] += 1
             SpectralFeatures["AlphaPeakFrequency"].append(Frequency[PeakIndex])
             SpectralFeatures["AlphaPeakPower"].append(np.mean(PSDs[PeakIndex - PeakWidth:PeakIndex + PeakWidth + 1,:]))
             SpectralFeatures["NormalizedAlphaPeakPower"].append(np.mean(AperiodicExponent["MeanPSD"][PeakIndex - PeakWidth:PeakIndex + PeakWidth + 1]))
-            SpectralFeatures["AlphaPeakWidth"].append(peak_params["widths"][np.where(peak_index == peak)][0])
+            #SpectralFeatures["AlphaPeakWidth"].append(peak_params["widths"][np.where(peak_index == peak)][0])
+            SpectralFeatures["AlphaPeakWidth"] = PeakWidth
 
         else:
-            PeakWidth = int(peak_params["widths"][np.where(peak_index == peak)][0] / 2.0)
+            #PeakWidth = int(peak_params["widths"][np.where(peak_index == peak)][0] / 2.0)
+            PeakWidth = int(2)
             SpectralFeatures["BetaPeakCount"] += 1
             SpectralFeatures["BetaPeakFrequency"].append(Frequency[PeakIndex])
             SpectralFeatures["BetaPeakPower"].append(np.mean(PSDs[PeakIndex - PeakWidth:PeakIndex + PeakWidth + 1,:]))
             SpectralFeatures["NormalizedBetaPeakPower"].append(np.mean(AperiodicExponent["MeanPSD"][PeakIndex - PeakWidth:PeakIndex + PeakWidth + 1]))
-            SpectralFeatures["BetaPeakWidth"].append(peak_params["widths"][np.where(peak_index == peak)][0])
+            #SpectralFeatures["BetaPeakWidth"].append(peak_params["widths"][np.where(peak_index == peak)][0])
+            SpectralFeatures["BetaPeakWidth"] = PeakWidth
 
     for peak in AperiodicExponent["MaskPeriods"]:
         PeakIndex = Frequency[peak]
@@ -96,7 +115,7 @@ def ComputeSpectralFeatures(Frequency, PSDs):
 
     return SpectralFeatures
 
-#models.Recording.objects.filter(type="SpectralFeatures", metadata__contains={"Version": "1.0"}).delete()
+#models.Recording.objects.filter(type="SpectralFeatures", metadata__Version="1.0").delete()
 
 while True:
     KnownParticipants = models.Participant.find_all()
@@ -117,7 +136,7 @@ while True:
         DBSDevices = models.DBSDevice.find_all(owner=participant)
         for recording in Recordings:
             # SpectralFeaturesEngineering
-            if not models.Recording.objects.filter(original=recording.original, type="SpectralFeatures", metadata__contains={"Version": "1.0"}).exists():
+            if not models.Recording.objects.filter(original=recording.original, type="SpectralFeatures", metadata__Version=MethodVersion).exists():
                 Data = Database.loadSourceFile(recording.pointer, recording.hashed)
                 Device = DBSDevices.filter(uid=recording.source.metadata["Device"]).first()
                 if not Device:
@@ -125,7 +144,7 @@ while True:
                     continue
                 DBSDevice = Device.get_info()
                 Electrodes = Device.electrodes.all()
-                Metadata = {"ParticipantId": participant.uid, "Version": "1.0"}
+                Metadata = {"ParticipantId": participant.uid, "Version": MethodVersion}
                 for electrode in Electrodes:
                     if electrode.target.startswith("Left"):
                         Metadata["LeftTarget"] = electrode.target.split(" ")[1]

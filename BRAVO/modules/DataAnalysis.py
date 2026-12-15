@@ -258,7 +258,7 @@ def queryAvailableAnalyses(participant_uid, request_type):
                                                               [recording for recording in Overview["Recordings"] if recording["Type"] == "MedtronicBrainSensePowerDomain"])
         
         for analysis in AnalysisList:
-            Analysis = models.Analysis.find(type=analysis["Type"], metadata__contains={"DataId": analysis["Metadata"]["DataId"]})
+            Analysis = models.Analysis.find(type=analysis["Type"], metadata__DataId=analysis["Metadata"]["DataId"])
             if not Analysis:
                 Analysis = models.Analysis.create(type=analysis["Type"], name=analysis["Name"], date=analysis["Date"], metadata=analysis["Metadata"])
                 for recordingId in analysis["Metadata"]["DataId"]:
@@ -267,7 +267,7 @@ def queryAvailableAnalyses(participant_uid, request_type):
             
             Overview["Analyses"].append(Analysis.get_info())
     
-        AnalysisList = models.Analysis.find_all(type=request_type, metadata__contains={"ParticipantId": participant_uid})
+        AnalysisList = models.Analysis.find_all(type=request_type, metadata__ParticipantId=participant_uid)
         for analysis in AnalysisList:
             AnalysisOverview = analysis.get_info()
             if AnalysisOverview:
@@ -387,7 +387,7 @@ def createAnalysis(participant_uid, type, recording_ids):
         if not recording.source.owner.uid == participant_uid:
             return None
 
-    Analysis = models.Analysis.find(type=type, metadata__contains={"DataId": recording_ids})
+    Analysis = models.Analysis.find(type=type, metadata__DataId=recording_ids)
     if Analysis:
         return Analysis
 
@@ -2477,7 +2477,7 @@ def queryNeuralActivitySnapshot(participant_uid, config):
             "PSDs": Data["PSD"],
         }})
     
-    Recordings = models.Recording.find_all(source__in=SourceFiles, type__in=["CustomizedStreamingData"], metadata__contains={"DataType": "Scheduled Streams"}).order_by("date")
+    Recordings = models.Recording.find_all(source__in=SourceFiles, type__in=["CustomizedStreamingData"], metadata__DataType="Scheduled Streams").order_by("date")
     for i in range(len(Recordings)):
         recording = Recordings[i]
         Description = recording.get_info()
@@ -2495,22 +2495,37 @@ def queryNeuralActivitySnapshot(participant_uid, config):
 
 def queryNeuralActivitySnapshotFeatures():
     start_time = time.time()
-    FeatureList = models.Recording.find_all(type="SpectralFeatures").values("metadata")
-    FeatureList = pd.DataFrame([feature["metadata"] for feature in FeatureList if feature is not None])
+    
+    SummaryDictionary = []
+
+    FeatureList = models.Recording.find_all(type="SpectralFeatures", metadata__Version="1.1").values("original__source__owner__uid", "original__source__owner__diagnosis", "original__date", "metadata")
+    FeatureList = pd.DataFrame([{**feature["metadata"], "ParticipantId": feature["original__source__owner__uid"], "Diagnosis": feature["original__source__owner__diagnosis"], "Date": feature["original__date"]} for feature in FeatureList if feature is not None])
+    FeatureList = FeatureList.sort_values(by=["ParticipantId", "Date"])
+
+    UniqueParticipants = FeatureList["ParticipantId"].unique()
+    for participant in UniqueParticipants:
+        ParticipantFeatures = FeatureList[FeatureList["ParticipantId"] == participant]
+        Targets = list(set(pd.concat([ParticipantFeatures["LeftTarget"].dropna(), ParticipantFeatures["RightTarget"].dropna()])))
+        for target in Targets:
+            for hemisphere in ["Left", "Right"]:
+                SubsetOfData = ParticipantFeatures[ParticipantFeatures[f"{hemisphere}Target"] == target]
+                if len(SubsetOfData) > 0:
+                    SummaryInfo = {
+                        "ParticipantId": participant,
+                        "Target": target,
+                        "Hemisphere": hemisphere,
+                        "Diagnosis": ParticipantFeatures["Diagnosis"].iloc[0],
+                    }
+                    for channel in ["E00-E02", "E01-E03", "E00-E03"]:
+                        for key in SubsetOfData.columns:
+                            if key.startswith(f"{hemisphere}_{channel}_"):
+                                if len(SubsetOfData[key].dropna().values) > 0:
+                                    SummaryInfo[key.replace(f"{hemisphere}_", "")] = SubsetOfData[key].dropna().values[0]
+                    SummaryDictionary.append(SummaryInfo)
+
     end_time = time.time()
-
-    # drop columns with .1 or .2 or .3 in the name
-    FeatureList = FeatureList.loc[:, ~FeatureList.columns.str.contains(r'\.\d+$')]
-
-    SharedColumns = FeatureList.columns[~FeatureList.columns.str.startswith(("Left_", "Right_"))]
-    HemisphereFeatures = []
-    for Hemisphere in ("Left_", "Right_"):
-        Columns = FeatureList.columns[FeatureList.columns.str.startswith(Hemisphere)]
-        Features = FeatureList.loc[:, Columns].rename(columns=lambda name: name[len(Hemisphere):])
-        HemisphereFeatures.append(pd.concat([FeatureList.loc[:, SharedColumns], Features], axis=1))
-    FeatureList = pd.concat(HemisphereFeatures, ignore_index=True)
-
-    return FeatureList
+    print(f"Feature extraction time: {end_time - start_time:.2f} seconds")
+    return SummaryDictionary
 
 def processNeuralActivitySnapshot(recording, data, config):
     ProcessedData = models.Recording.find(original=recording, type="NeuralActivitySnapshot", metadata=config)
@@ -2835,10 +2850,10 @@ def queryChronicTimeline(participant_uid, config):
                 ChronicTimeline.append(DescriptorActivity)
 
 
-    if models.Recording.include(source__in=SourceFiles, type__in=["CustomizedStreamingData"], metadata__contains={"DataType": "Scheduled Streams"}):
+    if models.Recording.include(source__in=SourceFiles, type__in=["CustomizedStreamingData"], metadata__DataType="Scheduled Streams"):
         Recording = models.Recording.find(type="ProcessedCustomizedStreamingData", source__owner=Participant)
         if not Recording:
-            Recordings = models.Recording.find_all(source__in=SourceFiles, type__in=["CustomizedStreamingData"], metadata__contains={"DataType": "Scheduled Streams"}).order_by("date")
+            Recordings = models.Recording.find_all(source__in=SourceFiles, type__in=["CustomizedStreamingData"], metadata__DataType="Scheduled Streams").order_by("date")
             Activity = {
                 "AnalysisType": "ChronicSpectrum",
                 "Time": [],

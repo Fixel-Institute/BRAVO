@@ -179,7 +179,7 @@ def extractParticipantContext(participant_uid, check_files=[], deidentified=Fals
 
     DBSDevices = models.DBSDevice.find_all(owner=Participant)
     for device in DBSDevices:
-        SourceFiles = models.SourceFile.find_all(owner=Participant, type="MedtronicJSON", metadata__contains={"Device": device.uid})
+        SourceFiles = models.SourceFile.find_all(owner=Participant, type="MedtronicJSON", metadata__Device=device.uid)
         SourceFiles = sorted(SourceFiles, key=lambda x: -x.date)
 
         TherapyModificationList = list()
@@ -434,7 +434,7 @@ def assignSourceFile(old_device_uid, new_device_uid):
         if not new_device.electrodes.filter(uid=electrode.uid).exists():
             new_device.electrodes.add(electrode)
 
-    source_files = models.SourceFile.objects.filter(metadata__contains={"Device": old_device.uid}).all()
+    source_files = models.SourceFile.objects.filter(metadata__Device=old_device.uid).all()
     for file in source_files:
         file.metadata["Device"] = new_device.uid
         file.save()
@@ -848,11 +848,11 @@ def saveCachedResult(data, url, participant_uid, config):
 
 def deleteCachedResult(participant_uid=None, url=None):
     if participant_uid and url:
-        models.SourceFile.purge(type="CachedResult", metadata__contains={"Participant": participant_uid, "URL": url})
+        models.SourceFile.purge(type="CachedResult", metadata__Participant=participant_uid, metadata__URL=url)
     elif participant_uid:
-        models.SourceFile.purge(type="CachedResult", metadata__contains={"Participant": participant_uid})
+        models.SourceFile.purge(type="CachedResult", metadata__Participant=participant_uid)
     elif url:
-        models.SourceFile.purge(type="CachedResult", metadata__contains={"URL": url})
+        models.SourceFile.purge(type="CachedResult", metadata__URL=url)
     else:
         models.SourceFile.purge(type="CachedResult")
         
