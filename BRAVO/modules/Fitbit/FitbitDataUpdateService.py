@@ -10,6 +10,11 @@ import time
 import numpy as np
 
 while True:
+    AllDevices = models.GoogleHealth.find_all()
+    for device in AllDevices:
+        Participant = device.owner
+        DataManager.refreshGoogleHealthData(device)
+        
     AllDevices = models.FitbitDevice.find_all()
     for device in AllDevices:
         Participant = device.owner

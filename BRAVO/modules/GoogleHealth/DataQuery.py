@@ -1,11 +1,17 @@
 import os, sys
 import datetime 
 import json
+import logging
+import math
+import random
+import time
 import traceback
 import requests
 import numpy as np
+from email.utils import parsedate_to_datetime
 
 from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
 from google.oauth2.credentials import Credentials
 
 from modules import Database
@@ -16,6 +22,35 @@ DATABASE_PATH = os.environ.get('DATASERVER_PATH')
 GoogleHealth_CLIENT_ID = os.environ["GoogleHealth_CLIENT_ID"]
 GoogleHealth_CLIENT_SECRET = os.environ["GoogleHealth_CLIENT_SECRET"]
 GoogleHealth_CLIENT_REDIRECT_URI = os.environ["GoogleHealth_CLIENT_REDIRECT_URI"]
+
+logger = logging.getLogger(__name__)
+
+def _executeGoogleHealthRequest(request):
+    for attempt in range(4):
+        try:
+            return request.execute()
+        except HttpError as error:
+            if error.resp.status != 429 or attempt == 3:
+                raise
+
+            delay = 60.0
+            retry_after = error.resp.get("retry-after")
+            if retry_after:
+                try:
+                    retry_seconds = float(retry_after)
+                    if not math.isfinite(retry_seconds):
+                        raise ValueError("Non-finite Retry-After")
+                    delay = max(delay, retry_seconds)
+                except ValueError:
+                    try:
+                        retry_time = parsedate_to_datetime(retry_after)
+                        delay = max(delay, (retry_time - datetime.datetime.now(datetime.timezone.utc)).total_seconds())
+                    except (TypeError, ValueError, OverflowError):
+                        logger.warning("Ignoring invalid Google Health Retry-After header: %r", retry_after)
+
+            delay += random.uniform(0, 5)
+            logger.warning("Google Health request rate limited; retrying in %.1f seconds (attempt %d/3)", delay, attempt + 1)
+            time.sleep(delay)
 
 def retrieveToken(code):
     try:
@@ -74,6 +109,7 @@ def saveGoogleHealthData(Participant, data):
     else:
         source = models.SourceFile.find(owner=Participant, type="GoogleHealthSource")
 
+    print(f"Saving Google Health Data for {Participant.uid} to {source.pointer}")
     source.hashed = Database.saveSourceFile(data, source.pointer)
     source.save()
 
@@ -127,7 +163,7 @@ def getStepList(service, start_time, end_time):
     
     all_data = []
     while request is not None:
-        response = request.execute()
+        response = _executeGoogleHealthRequest(request)
         data_points = response.get('dataPoints', [])
         if not data_points:
             break
@@ -143,7 +179,7 @@ def getSleepList(service, start_time, end_time):
     )
     all_data = []
     while request is not None:
-        response = request.execute()
+        response = _executeGoogleHealthRequest(request)
         data_points = response.get('dataPoints', [])
         if not data_points:
             break
@@ -159,7 +195,7 @@ def getHeartRateList(service, start_time, end_time):
     )
     all_data = []
     while request is not None:
-        response = request.execute()
+        response = _executeGoogleHealthRequest(request)
         data_points = response.get('dataPoints', [])
         if not data_points:
             break
@@ -174,7 +210,7 @@ def getHeartRateVariabilityList(service, start_time, end_time):
     )
     all_data = []
     while request is not None:
-        response = request.execute()
+        response = _executeGoogleHealthRequest(request)
         data_points = response.get('dataPoints', [])
         if not data_points:
             break
@@ -192,7 +228,7 @@ def getExerciseList(service, start_time, end_time):
     )
     all_data = []
     while request is not None:
-        response = request.execute()
+        response = _executeGoogleHealthRequest(request)
         data_points = response.get('dataPoints', [])
         if not data_points:
             break
@@ -207,7 +243,7 @@ def getWeightList(service, start_time, end_time):
     )
     all_data = []
     while request is not None:
-        response = request.execute()
+        response = _executeGoogleHealthRequest(request)
         data_points = response.get('dataPoints', [])
         if not data_points:
             break
@@ -222,7 +258,7 @@ def getAltitudeList(service, start_time, end_time):
     )
     all_data = []
     while request is not None:
-        response = request.execute()
+        response = _executeGoogleHealthRequest(request)
         data_points = response.get('dataPoints', [])
         if not data_points:
             break
@@ -237,7 +273,7 @@ def getDistanceList(service, start_time, end_time):
     )
     all_data = []
     while request is not None:
-        response = request.execute()
+        response = _executeGoogleHealthRequest(request)
         data_points = response.get('dataPoints', [])
         if not data_points:
             break
@@ -252,7 +288,7 @@ def getBodyFatList(service, start_time, end_time):
     )
     all_data = []
     while request is not None:
-        response = request.execute()
+        response = _executeGoogleHealthRequest(request)
         data_points = response.get('dataPoints', [])
         if not data_points:
             break
@@ -267,7 +303,7 @@ def getActiveZoneMinutesList(service, start_time, end_time):
     )
     all_data = []
     while request is not None:
-        response = request.execute()
+        response = _executeGoogleHealthRequest(request)
         data_points = response.get('dataPoints', [])
         if not data_points:
             break
@@ -282,7 +318,7 @@ def getDailySleepTemperatureDerivationsList(service, start_time, end_time):
     )
     all_data = []
     while request is not None:
-        response = request.execute()
+        response = _executeGoogleHealthRequest(request)
         data_points = response.get('dataPoints', [])
         if not data_points:
             break
@@ -297,7 +333,7 @@ def getSedentaryPeriodList(service, start_time, end_time):
     )
     all_data = []
     while request is not None:
-        response = request.execute()
+        response = _executeGoogleHealthRequest(request)
         data_points = response.get('dataPoints', [])
         if not data_points:
             break
@@ -312,7 +348,7 @@ def getRunVo2Max(service, start_time, end_time):
     )
     all_data = []
     while request is not None:
-        response = request.execute()
+        response = _executeGoogleHealthRequest(request)
         data_points = response.get('dataPoints', [])
         if not data_points:
             break
@@ -327,7 +363,7 @@ def getVo2Max(service, start_time, end_time):
     )
     all_data = []
     while request is not None:
-        response = request.execute()
+        response = _executeGoogleHealthRequest(request)
         data_points = response.get('dataPoints', [])
         if not data_points:
             break
@@ -342,7 +378,7 @@ def getActiveMinutesList(service, start_time, end_time):
     )
     all_data = []
     while request is not None:
-        response = request.execute()
+        response = _executeGoogleHealthRequest(request)
         data_points = response.get('dataPoints', [])
         if not data_points:
             break
@@ -357,7 +393,7 @@ def getRespiratoryRateSleepSummaryList(service, start_time, end_time):
     )
     all_data = []
     while request is not None:
-        response = request.execute()
+        response = _executeGoogleHealthRequest(request)
         data_points = response.get('dataPoints', [])
         if not data_points:
             break
@@ -372,7 +408,7 @@ def getDailyRespiratoryRateList(service, start_time, end_time):
     )
     all_data = []
     while request is not None:
-        response = request.execute()
+        response = _executeGoogleHealthRequest(request)
         data_points = response.get('dataPoints', [])
         if not data_points:
             break
@@ -387,7 +423,7 @@ def getSwimLengthsList(service, start_time, end_time):
     )
     all_data = []
     while request is not None:
-        response = request.execute()
+        response = _executeGoogleHealthRequest(request)
         data_points = response.get('dataPoints', [])
         if not data_points:
             break
@@ -402,7 +438,7 @@ def getCoreBodyTemperatureList(service, start_time, end_time):
     )
     all_data = []
     while request is not None:
-        response = request.execute()
+        response = _executeGoogleHealthRequest(request)
         data_points = response.get('dataPoints', [])
         if not data_points:
             break
@@ -417,7 +453,7 @@ def getActiveEnergyBurnedList(service, start_time, end_time):
     )
     all_data = []
     while request is not None:
-        response = request.execute()
+        response = _executeGoogleHealthRequest(request)
         data_points = response.get('dataPoints', [])
         if not data_points:
             break
@@ -432,7 +468,7 @@ def getNutritionLogList(service, start_time, end_time):
     )
     all_data = []
     while request is not None:
-        response = request.execute()
+        response = _executeGoogleHealthRequest(request)
         data_points = response.get('dataPoints', [])
         if not data_points:
             break
@@ -447,7 +483,7 @@ def getBloodGlucoseList(service, start_time, end_time):
     )
     all_data = []
     while request is not None:
-        response = request.execute()
+        response = _executeGoogleHealthRequest(request)
         data_points = response.get('dataPoints', [])
         if not data_points:
             break
@@ -462,7 +498,7 @@ def getOxygenSaturationList(service, start_time, end_time):
     )
     all_data = []
     while request is not None:
-        response = request.execute()
+        response = _executeGoogleHealthRequest(request)
         data_points = response.get('dataPoints', [])
         if not data_points:
             break
@@ -477,7 +513,7 @@ def getActivityLevelList(service, start_time, end_time):
     )
     all_data = []
     while request is not None:
-        response = request.execute()
+        response = _executeGoogleHealthRequest(request)
         data_points = response.get('dataPoints', [])
         if not data_points:
             break
@@ -498,7 +534,7 @@ def getFloorsList(service, start_time, end_time):
     )
     all_data = []
     while request is not None:
-        response = request.execute()
+        response = _executeGoogleHealthRequest(request)
         data_points = response.get('rollupDataPoints', [])
         if not data_points:
             break
